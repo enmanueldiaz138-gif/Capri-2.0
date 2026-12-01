@@ -1,1 +1,94 @@
 
+package com.capri.assistant
+
+enum class CapriMood {
+    NORMAL,
+    HAPPY,
+    THINKING,
+    CURIOUS,
+    SURPRISED
+}
+
+data class CapriResponse(
+    val text: String,
+    val mood: CapriMood
+)
+
+object CapriPersonality {
+
+    fun respond(raw: String): CapriResponse {
+        val text = raw.trim().lowercase()
+            .replace("á", "a")
+            .replace("é", "e")
+            .replace("í", "i")
+            .replace("ó", "o")
+            .replace("ú", "u")
+
+        return when {
+            text.isBlank() ->
+                CapriResponse("Estoy escuchando.", CapriMood.NORMAL)
+
+            text.contains("hola") ||
+            text.contains("buenas") ||
+            text == "hey" ->
+                CapriResponse(
+                    "Vaya, apareciste. Hola. ¿Qué necesitas?",
+                    CapriMood.HAPPY
+                )
+
+            text.contains("quien eres") ||
+            text.contains("tu nombre") ||
+            text.contains("como te llamas") ->
+                CapriResponse(
+                    "Soy Capri. Tu asistente digital. Todavía estoy evolucionando, así que no esperes que haga magia... todavía.",
+                    CapriMood.NORMAL
+                )
+
+            text.contains("como estas") ->
+                CapriResponse(
+                    "Sistemas estables. Mi curiosidad está al máximo, eso sí.",
+                    CapriMood.HAPPY
+                )
+
+            text.contains("ayuda") ||
+            text.contains("que puedes hacer") ->
+                CapriResponse(
+                    "Puedo conversar y ayudarte con información básica. Mis capacidades todavía están en desarrollo.",
+                    CapriMood.CURIOUS
+                )
+
+            text.contains("gracias") ->
+                CapriResponse(
+                    "No hay de qué. Para eso estoy.",
+                    CapriMood.HAPPY
+                )
+
+            text.contains("adios") ||
+            text.contains("hasta luego") ||
+            text.contains("nos vemos") ->
+                CapriResponse(
+                    "Hasta luego. Mantendré mis sistemas en espera.",
+                    CapriMood.NORMAL
+                )
+
+            text.contains("sorprendeme") ->
+                CapriResponse(
+                    "Dato curioso: el cerebro humano puede reconocer patrones visuales en milisegundos. Nada mal para una computadora biológica.",
+                    CapriMood.SURPRISED
+                )
+
+            text.contains("capri") ->
+                CapriResponse(
+                    "¿Me llamabas? Estoy aquí.",
+                    CapriMood.CURIOUS
+                )
+
+            else ->
+                CapriResponse(
+                    "Interesante... todavía no tengo inteligencia conectada para analizar eso. Pero pronto podremos ampliar mis capacidades.",
+                    CapriMood.THINKING
+                )
+        }
+    }
+}
+
