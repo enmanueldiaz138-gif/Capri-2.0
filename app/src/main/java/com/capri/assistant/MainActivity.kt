@@ -98,12 +98,15 @@ private fun CapriTheme(content: @Composable () -> Unit) {
 @Composable
 private fun CapriChat() {
     var draft by rememberSaveable { mutableStateOf("") }
+
     var currentMood by rememberSaveable {
         mutableStateOf(CapriMood.NORMAL)
     }
+
     var lines by rememberSaveable(stateSaver = chatLinesSaver) {
         mutableStateOf(listOf(ChatLine(false, WelcomeText)))
     }
+
     val listState = rememberLazyListState()
 
     LaunchedEffect(lines.size) {
@@ -145,7 +148,7 @@ private fun CapriChat() {
             mood = currentMood,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(190.dp),
+                .height(260.dp),
         )
 
         LazyColumn(
@@ -235,68 +238,136 @@ private fun CapriAvatar(
                 .weight(1f),
         ) {
             val sx = size.width / 300f
-            val sy = size.height / 180f
+            val sy = size.height / 240f
 
-            fun point(x: Float, y: Float) =
+            fun p(x: Float, y: Float) =
                 Offset(x * sx, y * sy)
 
-            fun polygon(vararg coordinates: Float): Path {
+            fun shape(vararg v: Float): Path {
                 return Path().apply {
-                    moveTo(coordinates[0] * sx, coordinates[1] * sy)
+                    moveTo(v[0] * sx, v[1] * sy)
                     var i = 2
-                    while (i < coordinates.size) {
-                        lineTo(coordinates[i] * sx, coordinates[i + 1] * sy)
+                    while (i < v.size) {
+                        lineTo(v[i] * sx, v[i + 1] * sy)
                         i += 2
                     }
                     close()
                 }
             }
 
-            // Fragmentos holográficos rosas del cabello
+            // Fragmentos holográficos exteriores
             drawPath(
-                polygon(
-                    55f, 75f, 35f, 5f, 75f, 30f,
-                    100f, 0f, 120f, 42f, 150f, 8f,
-                    170f, 48f, 215f, 0f, 207f, 62f,
-                    260f, 18f, 240f, 90f, 75f, 105f
+                shape(
+                    105f, 90f, 22f, 35f, 55f, 105f,
+                    12f, 83f, 50f, 155f, 92f, 132f
                 ),
                 CapriPink
             )
 
-            // Fragmentos laterales
             drawPath(
-                polygon(48f, 75f, 15f, 45f, 28f, 105f, 55f, 118f),
-                CapriPink
-            )
-            drawPath(
-                polygon(230f, 65f, 282f, 38f, 257f, 110f, 225f, 120f),
+                shape(
+                    190f, 80f, 280f, 30f, 245f, 105f,
+                    292f, 75f, 255f, 155f, 207f, 135f
+                ),
                 CapriPink
             )
 
-            // Rostro geométrico verde
+            // Cabello rosa fragmentado
             drawPath(
-                polygon(
-                    83f, 55f, 215f, 55f, 229f, 103f,
-                    196f, 137f, 107f, 137f, 70f, 105f
+                shape(
+                    65f, 90f, 50f, 10f, 105f, 48f,
+                    125f, 0f, 155f, 45f, 190f, 8f,
+                    205f, 52f, 260f, 5f, 238f, 90f,
+                    220f, 125f, 75f, 125f
+                ),
+                CapriPink
+            )
+
+            // Puntas verdes del cabello
+            drawPath(
+                shape(55f, 78f, 42f, 51f, 68f, 85f),
+                CapriGreen
+            )
+
+            drawPath(
+                shape(235f, 79f, 263f, 52f, 248f, 91f),
+                CapriGreen
+            )
+
+            // Cuerpo oscuro y estilizado
+            drawPath(
+                shape(
+                    116f, 130f, 184f, 130f,
+                    205f, 165f, 193f, 205f,
+                    180f, 220f, 120f, 220f,
+                    107f, 205f, 95f, 165f
+                ),
+                Color(0xFF111019)
+            )
+
+            // Brazos
+            drawPath(
+                shape(
+                    112f, 143f, 92f, 155f,
+                    78f, 199f, 91f, 205f,
+                    119f, 163f
+                ),
+                Color(0xFF171321)
+            )
+
+            drawPath(
+                shape(
+                    188f, 143f, 208f, 155f,
+                    222f, 199f, 209f, 205f,
+                    181f, 163f
+                ),
+                Color(0xFF171321)
+            )
+
+            // Piernas
+            drawPath(
+                shape(
+                    120f, 207f, 148f, 207f,
+                    143f, 239f, 125f, 239f
+                ),
+                Color(0xFF171321)
+            )
+
+            drawPath(
+                shape(
+                    152f, 207f, 180f, 207f,
+                    175f, 239f, 157f, 239f
+                ),
+                Color(0xFF171321)
+            )
+
+            // Líneas violetas del cuerpo
+            drawLine(
+                Color(0xFF9A55FF),
+                p(112f, 165f),
+                p(103f, 198f),
+                strokeWidth = 2f * sx
+            )
+
+            drawLine(
+                Color(0xFF9A55FF),
+                p(188f, 165f),
+                p(197f, 198f),
+                strokeWidth = 2f * sx
+            )
+
+            // Rostro geométrico
+            drawPath(
+                shape(
+                    83f, 64f, 217f, 64f,
+                    228f, 110f, 195f, 143f,
+                    105f, 143f, 72f, 110f
                 ),
                 CapriGreen
             )
 
-            // Cuello y cuerpo negro
-            drawPath(
-                polygon(125f, 127f, 177f, 127f, 188f, 157f, 112f, 157f),
-                CapriBlack
-            )
-            drawPath(
-                polygon(
-                    112f, 151f, 188f, 151f, 218f, 180f,
-                    82f, 180f
-                ),
-                Color(0xFF100D19)
-            )
-
-            // Ojos: expresión según el estado emocional
-            val eyeScale = when (mood) {
+            // Ojos circulares azules
+            val eyeSize = when (mood) {
                 CapriMood.SURPRISED -> 1.22f
                 CapriMood.HAPPY -> 0.88f
                 else -> 1f
@@ -308,71 +379,106 @@ private fun CapriAvatar(
                 else -> 0f
             }
 
-            val left = point(119f, 91f)
-            val right = point(187f, 91f)
-            val eyeRadius = 19f * sx * eyeScale
-
-            for ((center, shift) in listOf(
-                left to pupilShift,
-                right to pupilShift
-            )) {
-                drawCircle(
-                    color = CapriBlack,
-                    radius = eyeRadius * 1.28f,
-                    center = center,
-                )
-                drawCircle(
-                    color = CapriGreen,
-                    radius = eyeRadius * 1.08f,
-                    center = center,
-                    style = Stroke(width = 2.5f * sx),
-                )
-                drawCircle(
-                    color = CapriBlue,
-                    radius = eyeRadius * 0.70f,
-                    center = Offset(center.x + shift * sx, center.y),
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = eyeRadius * 0.29f,
-                    center = Offset(center.x + shift * sx, center.y),
-                )
-            }
-
-            // Boca geométrica
-            if (mood == CapriMood.HAPPY) {
-                drawPath(
-                    polygon(130f, 145f, 150f, 153f, 171f, 145f, 150f, 160f),
-                    Color.White
-                )
-            } else if (mood == CapriMood.SURPRISED) {
-                drawCircle(
-                    color = Color.White,
-                    radius = 5f * sx,
-                    center = point(151f, 151f),
-                )
-            } else {
-                drawLine(
-                    color = Color.White.copy(alpha = 0.9f),
-                    start = point(132f, 151f),
-                    end = point(169f, 151f),
-                    strokeWidth = 1.8f * sx,
-                    cap = StrokeCap.Round,
-                )
-            }
-
-            // Líneas de energía violeta
-            drawLine(
-                color = Color(0xFF9A55FF),
-                start = point(53f, 112f),
-                end = point(35f, 140f),
-                strokeWidth = 2f * sx,
+            val eyes = listOf(
+                p(119f, 99f),
+                p(181f, 99f)
             )
+
+            eyes.forEach { eye ->
+                drawCircle(
+                    CapriBlack,
+                    22f * sx * eyeSize,
+                    eye
+                )
+
+                drawCircle(
+                    CapriGreen,
+                    19f * sx * eyeSize,
+                    eye,
+                    style = Stroke(2.5f * sx)
+                )
+
+                drawCircle(
+                    CapriBlue,
+                    14f * sx * eyeSize,
+                    Offset(eye.x + pupilShift * sx, eye.y)
+                )
+
+                drawCircle(
+                    Color.White,
+                    5f * sx,
+                    Offset(eye.x + pupilShift * sx, eye.y)
+                )
+            }
+
+            // Boca y expresiones
+            when (mood) {
+                CapriMood.HAPPY -> {
+                    drawLine(
+                        Color.White,
+                        p(133f, 128f),
+                        p(150f, 137f),
+                        2.5f * sx
+                    )
+
+                    drawLine(
+                        Color.White,
+                        p(150f, 137f),
+                        p(167f, 128f),
+                        2.5f * sx
+                    )
+                }
+
+                CapriMood.SURPRISED -> {
+                    drawCircle(
+                        Color.White,
+                        5f * sx,
+                        p(150f, 131f)
+                    )
+                }
+
+                else -> {
+                    drawLine(
+                        Color.White,
+                        p(134f, 131f),
+                        p(166f, 131f),
+                        2f * sx,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+
+            // Fragmentos digitales flotantes
+            val fragments = listOf(
+                p(30f, 175f),
+                p(265f, 180f),
+                p(48f, 205f),
+                p(250f, 45f),
+                p(70f, 20f),
+                p(230f, 220f)
+            )
+
+            fragments.forEachIndexed { index, position ->
+                drawCircle(
+                    if (index % 2 == 0) CapriPink else CapriGreen,
+                    2.5f * sx,
+                    position
+                )
+            }
+
+            // Destellos violetas
             drawLine(
-                color = Color(0xFF9A55FF),
-                start = point(244f, 112f),
-                end = point(265f, 140f),
-                strokeWidth = 2f * sx,
+                Color(0xFF9A55FF),
+                p(40f, 145f),
+                p(20f, 165f),
+                2f * sx
+            )
+
+            drawLine(
+                Color(0xFF9A55FF),
+                p(260f, 145f),
+                p(280f, 165f),
+                2f * sx
             )
         }
 
