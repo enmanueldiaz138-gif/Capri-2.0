@@ -12,8 +12,8 @@ android {
         applicationId = "com.capri.assistant"
         minSdk = 31
         targetSdk = 31
-        versionCode = 1
-        versionName = "2.0-etapa1"
+        versionCode = 2
+        versionName = "2.0-etapa2"
     }
 
     compileOptions {
