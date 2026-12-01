@@ -10,46 +10,22 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
@@ -73,9 +49,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val CapriBlack = Color(0xFF07080D)
-private val CapriPink = Color(0xFFFF4D8D)
-private val CapriGreen = Color(0xFF3DFFB0)
+private val CapriBlack = Color(0xFF07050D)
+private val CapriPink = Color(0xFFFF176B)
+private val CapriGreen = Color(0xFF00F58A)
+private val CapriBlue = Color(0xFF087CFF)
 private val CapriText = Color(0xFFE8E6F0)
 private val CapriMuted = Color(0xFF9A96A8)
 private val CapriLine = Color(0xFF3A3A48)
@@ -121,6 +98,9 @@ private fun CapriTheme(content: @Composable () -> Unit) {
 @Composable
 private fun CapriChat() {
     var draft by rememberSaveable { mutableStateOf("") }
+    var currentMood by rememberSaveable {
+        mutableStateOf(CapriMood.NORMAL)
+    }
     var lines by rememberSaveable(stateSaver = chatLinesSaver) {
         mutableStateOf(listOf(ChatLine(false, WelcomeText)))
     }
@@ -145,45 +125,50 @@ private fun CapriChat() {
         }
 
         val response = CapriPersonality.respond(text)
+        currentMood = response.mood
 
         lines = lines +
             ChatLine(true, text) +
             ChatLine(false, response.text)
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        CapriBackdrop()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CapriBlack)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .imePadding(),
+    ) {
+        ChatHeader()
 
-        Column(
+        CapriAvatar(
+            mood = currentMood,
             modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .imePadding(),
+                .fillMaxWidth()
+                .height(190.dp),
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            state = listState,
+            contentPadding = PaddingValues(
+                horizontal = 12.dp,
+                vertical = 10.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            ChatHeader()
-
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                state = listState,
-                contentPadding = PaddingValues(
-                    horizontal = 12.dp,
-                    vertical = 10.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                itemsIndexed(lines, key = { index, _ -> index }) { _, line ->
-                    ChatBubble(line)
-                }
+            itemsIndexed(lines, key = { index, _ -> index }) { _, line ->
+                ChatBubble(line)
             }
-
-            ComposerBar(
-                draft = draft,
-                onDraftChange = { draft = it },
-                onSend = ::send,
-            )
         }
+
+        ComposerBar(
+            draft = draft,
+            onDraftChange = { draft = it },
+            onSend = ::send,
+        )
     }
 }
 
@@ -210,7 +195,7 @@ private fun ChatHeader() {
             Spacer(modifier = Modifier.weight(1f))
 
             Text(
-                text = "PERSONALITY",
+                text = "HOLOGRAM",
                 color = CapriGreen,
                 fontSize = 10.sp,
                 letterSpacing = 1.sp,
@@ -221,7 +206,182 @@ private fun ChatHeader() {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(CapriPink.copy(alpha = 0.35f)),
+                .background(CapriPink.copy(alpha = 0.4f)),
+        )
+    }
+}
+
+@Composable
+private fun CapriAvatar(
+    mood: CapriMood,
+    modifier: Modifier = Modifier,
+) {
+    val moodName = when (mood) {
+        CapriMood.NORMAL -> "NEUTRAL"
+        CapriMood.HAPPY -> "FELIZ"
+        CapriMood.THINKING -> "PENSATIVA"
+        CapriMood.CURIOUS -> "CURIOSA"
+        CapriMood.SURPRISED -> "SORPRENDIDA"
+    }
+
+    Column(
+        modifier = modifier.padding(top = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            val sx = size.width / 300f
+            val sy = size.height / 180f
+
+            fun point(x: Float, y: Float) =
+                Offset(x * sx, y * sy)
+
+            fun polygon(vararg coordinates: Float): Path {
+                return Path().apply {
+                    moveTo(coordinates[0] * sx, coordinates[1] * sy)
+                    var i = 2
+                    while (i < coordinates.size) {
+                        lineTo(coordinates[i] * sx, coordinates[i + 1] * sy)
+                        i += 2
+                    }
+                    close()
+                }
+            }
+
+            // Fragmentos holográficos rosas del cabello
+            drawPath(
+                polygon(
+                    55f, 75f, 35f, 5f, 75f, 30f,
+                    100f, 0f, 120f, 42f, 150f, 8f,
+                    170f, 48f, 215f, 0f, 207f, 62f,
+                    260f, 18f, 240f, 90f, 75f, 105f
+                ),
+                CapriPink
+            )
+
+            // Fragmentos laterales
+            drawPath(
+                polygon(48f, 75f, 15f, 45f, 28f, 105f, 55f, 118f),
+                CapriPink
+            )
+            drawPath(
+                polygon(230f, 65f, 282f, 38f, 257f, 110f, 225f, 120f),
+                CapriPink
+            )
+
+            // Rostro geométrico verde
+            drawPath(
+                polygon(
+                    83f, 55f, 215f, 55f, 229f, 103f,
+                    196f, 137f, 107f, 137f, 70f, 105f
+                ),
+                CapriGreen
+            )
+
+            // Cuello y cuerpo negro
+            drawPath(
+                polygon(125f, 127f, 177f, 127f, 188f, 157f, 112f, 157f),
+                CapriBlack
+            )
+            drawPath(
+                polygon(
+                    112f, 151f, 188f, 151f, 218f, 180f,
+                    82f, 180f
+                ),
+                Color(0xFF100D19)
+            )
+
+            // Ojos: expresión según el estado emocional
+            val eyeScale = when (mood) {
+                CapriMood.SURPRISED -> 1.22f
+                CapriMood.HAPPY -> 0.88f
+                else -> 1f
+            }
+
+            val pupilShift = when (mood) {
+                CapriMood.CURIOUS -> 5f
+                CapriMood.THINKING -> -5f
+                else -> 0f
+            }
+
+            val left = point(119f, 91f)
+            val right = point(187f, 91f)
+            val eyeRadius = 19f * sx * eyeScale
+
+            for ((center, shift) in listOf(
+                left to pupilShift,
+                right to pupilShift
+            )) {
+                drawCircle(
+                    color = CapriBlack,
+                    radius = eyeRadius * 1.28f,
+                    center = center,
+                )
+                drawCircle(
+                    color = CapriGreen,
+                    radius = eyeRadius * 1.08f,
+                    center = center,
+                    style = Stroke(width = 2.5f * sx),
+                )
+                drawCircle(
+                    color = CapriBlue,
+                    radius = eyeRadius * 0.70f,
+                    center = Offset(center.x + shift * sx, center.y),
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = eyeRadius * 0.29f,
+                    center = Offset(center.x + shift * sx, center.y),
+                )
+            }
+
+            // Boca geométrica
+            if (mood == CapriMood.HAPPY) {
+                drawPath(
+                    polygon(130f, 145f, 150f, 153f, 171f, 145f, 150f, 160f),
+                    Color.White
+                )
+            } else if (mood == CapriMood.SURPRISED) {
+                drawCircle(
+                    color = Color.White,
+                    radius = 5f * sx,
+                    center = point(151f, 151f),
+                )
+            } else {
+                drawLine(
+                    color = Color.White.copy(alpha = 0.9f),
+                    start = point(132f, 151f),
+                    end = point(169f, 151f),
+                    strokeWidth = 1.8f * sx,
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            // Líneas de energía violeta
+            drawLine(
+                color = Color(0xFF9A55FF),
+                start = point(53f, 112f),
+                end = point(35f, 140f),
+                strokeWidth = 2f * sx,
+            )
+            drawLine(
+                color = Color(0xFF9A55FF),
+                start = point(244f, 112f),
+                end = point(265f, 140f),
+                strokeWidth = 2f * sx,
+            )
+        }
+
+        Text(
+            text = moodName,
+            color = CapriGreen,
+            fontSize = 10.sp,
+            letterSpacing = 2.sp,
+            modifier = Modifier.padding(bottom = 5.dp),
         )
     }
 }
@@ -333,26 +493,6 @@ private fun ComposerBar(
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
             )
-        }
-    }
-}
-
-@Composable
-private fun CapriBackdrop() {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        drawRect(CapriBlack)
-
-        val step = 48.dp.toPx()
-        var x = 0f
-
-        while (x <= size.width) {
-            drawLine(
-                color = CapriPink.copy(alpha = 0.05f),
-                start = Offset(x, 0f),
-                end = Offset(x, size.height),
-                strokeWidth = 1.dp.toPx(),
-            )
-            x += step
         }
     }
 }
