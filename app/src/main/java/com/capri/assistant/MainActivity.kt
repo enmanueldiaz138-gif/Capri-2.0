@@ -37,6 +37,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,54 +110,68 @@ private fun CapriChat() {
     var currentMood by rememberSaveable {
         mutableStateOf(CapriMood.NORMAL)
     }
+    
+    var isSpeaking by remember {
+    mutableStateOf(false)
+    }
 
     var lines by rememberSaveable(stateSaver = chatLinesSaver) {
         mutableStateOf(listOf(ChatLine(false, WelcomeText)))
     }
 
     val listState = rememberLazyListState()
+val scope = rememberCoroutineScope()
 
-    LaunchedEffect(lines.size) {
-        if (lines.isNotEmpty()) {
-            listState.animateScrollToItem(lines.lastIndex)
-        }
+LaunchedEffect(lines.size) {
+    if (lines.isNotEmpty()) {
+        listState.animateScrollToItem(lines.lastIndex)
     }
+}
 
-    fun send() {
-        val message = draft.trim()
-        if (message.isEmpty()) return
+fun send() {
+    val message = draft.trim()
+    if (message.isEmpty() || isSpeaking) return
 
-        draft = ""
+    draft = ""
 
-        if (message.length > MaxMessageLength) {
-            lines = lines +
-                ChatLine(true, message.take(80) + "…") +
-                ChatLine(false, "Ese mensaje es demasiado largo. Intenta resumirlo.")
-            return
-        }
-
-        val response = CapriPersonality.respond(message)
-        currentMood = response.mood
-
+    if (message.length > MaxMessageLength) {
         lines = lines +
-            ChatLine(true, message) +
-            ChatLine(false, response.text)
+            ChatLine(true, message.take(80) + "…") +
+            ChatLine(false, "Ese mensaje es demasiado largo. Intenta resumirlo.")
+        return
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(CapriBlack)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .imePadding(),
-    ) {
-        ChatHeader()
+    val response = CapriPersonality.respond(message)
+    currentMood = response.mood
+
+    lines = lines +
+        ChatLine(true, message) +
+        ChatLine(false, response.text)
+
+    isSpeaking = true
+
+    scope.launch {
+        delay((response.text.length * 45L).coerceIn(1200L, 5000L))
+        isSpeaking = false
+    }
+}
+
+Column(
+    modifier = Modifier
+        .fillMaxSize()
+        .background(CapriBlack)
+        .windowInsetsPadding(WindowInsets.safeDrawing)
+        .imePadding(),
+) {
+    ChatHeader()
 
         CapriAvatar(
-            mood = currentMood,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(260.dp),
+    mood = currentMood,
+    isSpeaking = isSpeaking,
+    modifier = Modifier
+        .fillMaxWidth()
+        .height(260.dp),
+
         )
 
         LazyColumn(
@@ -223,9 +240,22 @@ private fun ChatHeader() {
 @Composable
 private fun CapriAvatar(
     mood: CapriMood,
+    isSpeaking: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val transition = rememberInfiniteTransition(label = "capri")
+    val mouthMovement by transition.animateFloat(
+    initialValue = 0f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(
+        animation = tween(
+            durationMillis = 180,
+            easing = FastOutSlowInEasing
+        ),
+        repeatMode = RepeatMode.Reverse
+    ),
+    label = "mouthMovement"
+)
 
     val hairSway by transition.animateFloat(
         initialValue = -2.0f,
@@ -705,42 +735,48 @@ listOf(126f, 194f).forEach { eyeX ->
 
 
             // Boca y expresiones
-            when (mood) {
-                CapriMood.HAPPY -> {
-                    drawLine(
-                        Color.White,
-                        point(143f, 134f),
-                        point(160f, 140f),
-                        2.5f * sx,
-                        cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        Color.White,
-                        point(160f, 140f),
-                        point(177f, 134f),
-                        2.5f * sx,
-                        cap = StrokeCap.Round,
-                    )
-                }
+val mouthOffset = if (isSpeaking) {
+    mouthMovement * 5f
+} else {
+    0f
+}
 
-                CapriMood.SURPRISED -> {
-                    drawCircle(
-                        Color.White,
-                        5f * sx,
-                        point(160f, 136f),
-                    )
-                }
+when (mood) {
+    CapriMood.HAPPY -> {
+        drawLine(
+            Color.White,
+            point(143f, 134f - mouthOffset),
+            point(160f, 140f + mouthOffset),
+            2.5f * sx,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            Color.White,
+            point(160f, 140f + mouthOffset),
+            point(177f, 134f - mouthOffset),
+            2.5f * sx,
+            cap = StrokeCap.Round,
+        )
+    }
 
-                else -> {
-                    drawLine(
-                        Color.White,
-                        point(145f, 136f),
-                        point(175f, 136f),
-                        2f * sx,
-                        cap = StrokeCap.Round,
-                    )
-                }
-            }
+    CapriMood.SURPRISED -> {
+        drawOval(
+            Color.White,
+            topLeft = point(155f, 131f),
+            size = Size(10f * sx, (10f + mouthOffset) * sy),
+        )
+    }
+
+    else -> {
+        drawLine(
+            Color.White,
+            point(145f, 136f),
+            point(175f, 136f),
+            (2f + mouthOffset * 0.3f) * sx,
+            cap = StrokeCap.Round,
+        )
+    }
+}
 
             // Circuitos de la máscara
             drawLine(
