@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.drawscope.withTransform
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -226,6 +227,35 @@ private fun CapriAvatar(
 ) {
     val transition = rememberInfiniteTransition(label = "capri")
 
+    val hairSway by transition.animateFloat(
+        initialValue = -2.0f,
+        targetValue = 2.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = 2200,
+                easing = FastOutSlowInEasing
+            ),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "hairSway"
+    )
+
+    val blink by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = keyframes {
+                durationMillis = 3600
+                0f at 0
+                0f at 1650
+                1f at 1720
+                0f at 1800
+                0f at 3600
+            }
+        ),
+        label = "blink"
+    )
+
     val floating by transition.animateFloat(
         initialValue = -2.5f,
         targetValue = 2.5f,
@@ -278,6 +308,7 @@ private fun CapriAvatar(
             val sy = size.height / 250f
             val bob = floating
             val drift = movement * 5f
+            val hairOffset = hairSway * sx
 
             fun point(x: Float, y: Float) =
                 Offset(x * sx, (y + bob) * sy)
@@ -340,7 +371,9 @@ private fun CapriAvatar(
                 size = Size(182f * sx, 182f * sy),
                 style = Stroke(1.3f * sx),
             )
-
+withTransform({
+    translate(left = hairOffset)
+}) {
             // Cabello: capa posterior con curvas
             val backHair = curved(100f, 107f) {
                 cubic(70f, 102f, 45f, 75f, 48f, 39f)
@@ -463,7 +496,7 @@ private fun CapriAvatar(
                 },
                 Color(0xFFB6FF75),
             )
-
+}
             // Cuello
             drawPath(
                 curved(141f, 132f) {
@@ -612,6 +645,7 @@ private fun CapriAvatar(
             )
 
             // Ojos azules
+            val eyeBlink = if (blink > 0.5f) 0.12f else 1f
             val eyeScale = when (mood) {
                 CapriMood.SURPRISED -> 1.16f
                 CapriMood.HAPPY -> 0.92f
@@ -626,39 +660,49 @@ private fun CapriAvatar(
 
             val eyeY = if (mood == CapriMood.THINKING) 101f else 99f
 
-            listOf(126f, 194f).forEach { eyeX ->
-                val center = point(eyeX, eyeY)
+            
+listOf(126f, 194f).forEach { eyeX ->
+    val center = point(eyeX, eyeY)
 
-                drawCircle(
-                    Color(0xFF003A42),
-                    20f * sx * eyeScale,
-                    center,
-                )
+    withTransform({
+        scale(
+            scaleX = 1f,
+            scaleY = eyeBlink,
+            pivot = center
+        )
+    }) {
+        drawCircle(
+            Color(0xFF003A42),
+            20f * sx * eyeScale,
+            center,
+        )
 
-                drawCircle(
-                    CapriBlue.copy(alpha = 0.25f),
-                    17f * sx * eyeScale,
-                    center,
-                )
+        drawCircle(
+            CapriBlue.copy(alpha = 0.25f),
+            17f * sx * eyeScale,
+            center,
+        )
 
-                drawCircle(
-                    CapriBlue,
-                    13f * sx * eyeScale,
-                    Offset(
-                        center.x + pupilShift * sx,
-                        center.y,
-                    ),
-                )
+        drawCircle(
+            CapriBlue,
+            13f * sx * eyeScale,
+            Offset(
+                center.x + pupilShift * sx,
+                center.y,
+            ),
+        )
 
-                drawCircle(
-                    Color(0xFF9DE4FF),
-                    5f * sx,
-                    Offset(
-                        center.x + (pupilShift - 3f) * sx,
-                        center.y - 4f * sy,
-                    ),
-                )
-            }
+        drawCircle(
+            Color(0xFF9DE4FF),
+            5f * sx,
+            Offset(
+                center.x + (pupilShift - 3f) * sx,
+                center.y - 4f * sy,
+            ),
+        )
+    }
+}
+
 
             // Boca y expresiones
             when (mood) {
