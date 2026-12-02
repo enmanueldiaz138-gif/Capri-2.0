@@ -405,16 +405,20 @@ withTransform({
     translate(left = hairOffset)
 }) {
             // Cabello: capa posterior con curvas
-            val backHair = curved(100f, 107f) {
-                cubic(70f, 102f, 45f, 75f, 48f, 39f)
-                cubic(70f, 43f, 80f, 54f, 91f, 62f)
-                cubic(80f, 29f, 90f, 12f, 111f, 34f)
-                cubic(116f, 7f, 130f, 3f, 145f, 37f)
-                cubic(158f, 1f, 178f, 7f, 185f, 39f)
-                cubic(205f, 5f, 222f, 13f, 220f, 48f)
-                cubic(246f, 18f, 268f, 26f, 250f, 69f)
-                cubic(278f, 58f, 274f, 88f, 244f, 116f)
-                cubic(213f, 140f, 130f, 143f, 100f, 107f)
+
+            // CABELLERA CAPRI 2.0 — SILUETA ANIME
+
+            // Capa posterior: volumen principal
+            val backHair = curved(100f, 112f) {
+                cubic(72f, 105f, 43f, 82f, 43f, 48f)
+                cubic(38f, 30f, 51f, 25f, 75f, 48f)
+                cubic(64f, 17f, 76f, 5f, 103f, 35f)
+                cubic(103f, 7f, 122f, -3f, 145f, 35f)
+                cubic(157f, -9f, 180f, -4f, 188f, 35f)
+                cubic(211f, 1f, 232f, 10f, 225f, 47f)
+                cubic(258f, 13f, 280f, 25f, 251f, 68f)
+                cubic(284f, 55f, 280f, 91f, 245f, 121f)
+                cubic(211f, 151f, 131f, 151f, 100f, 112f)
                 close()
             }
 
@@ -422,70 +426,96 @@ withTransform({
                 backHair,
                 Brush.linearGradient(
                     listOf(
-                        Color(0xFFFF6BA7),
-                        CapriPink,
-                        Color(0xFFB80D60),
+                        Color(0xFFFF91C1),
+                        Color(0xFFFF176B),
+                        Color(0xFF970044),
                     ),
-                    start = point(75f, 15f),
-                    end = point(250f, 145f),
+                    start = point(70f, 5f),
+                    end = point(255f, 150f),
                 ),
             )
 
-            // Mechones grandes laterales
-            val leftLock = curved(105f, 67f) {
-                cubic(83f, 53f, 64f, 38f, 48f, 33f)
-                cubic(58f, 66f, 76f, 96f, 104f, 119f)
-                cubic(80f, 113f, 58f, 109f, 37f, 94f)
-                cubic(56f, 133f, 83f, 144f, 112f, 132f)
+            // Mechón lateral izquierdo: puntas largas
+            val leftLock = curved(105f, 65f) {
+                cubic(78f, 45f, 53f, 22f, 31f, 20f)
+                cubic(39f, 48f, 48f, 79f, 78f, 103f)
+                cubic(55f, 94f, 34f, 90f, 20f, 75f)
+                cubic(32f, 119f, 63f, 143f, 105f, 137f)
+                cubic(91f, 111f, 92f, 85f, 105f, 65f)
                 close()
             }
 
-            drawPath(leftLock, Color(0xFFE31569))
+            drawPath(leftLock, Color(0xFFE20B63))
 
+            // Mechón lateral derecho
             val rightLock = curved(215f, 65f) {
-                cubic(239f, 48f, 260f, 35f, 278f, 32f)
-                cubic(266f, 66f, 246f, 99f, 216f, 119f)
-                cubic(244f, 113f, 265f, 106f, 286f, 91f)
-                cubic(268f, 132f, 240f, 144f, 209f, 132f)
+                cubic(244f, 43f, 267f, 21f, 289f, 20f)
+                cubic(282f, 51f, 272f, 81f, 242f, 104f)
+                cubic(266f, 94f, 285f, 88f, 300f, 72f)
+                cubic(287f, 117f, 255f, 143f, 215f, 137f)
+                cubic(229f, 111f, 228f, 85f, 215f, 65f)
                 close()
             }
 
-            drawPath(rightLock, Color(0xFFD81768))
+            drawPath(rightLock, Color(0xFFD80A60))
 
-            // Mechones superiores curvos
-            val topLock = curved(105f, 65f) {
-                cubic(89f, 43f, 91f, 16f, 113f, 22f)
-                cubic(126f, 27f, 128f, 43f, 134f, 56f)
-                cubic(142f, 25f, 151f, 13f, 166f, 25f)
-                cubic(177f, 36f, 177f, 50f, 181f, 63f)
-                cubic(193f, 34f, 208f, 25f, 218f, 41f)
-                cubic(225f, 54f, 220f, 69f, 211f, 84f)
-                cubic(181f, 100f, 132f, 98f, 105f, 65f)
+            // Picos superiores: cabello característico de CAPRI
+            val topLock = curved(103f, 72f) {
+                cubic(82f, 48f, 72f, 23f, 82f, 9f)
+                cubic(99f, 13f, 111f, 27f, 119f, 48f)
+
+                cubic(119f, 23f, 129f, 5f, 146f, -5f)
+                cubic(158f, 15f, 160f, 33f, 160f, 52f)
+
+                cubic(174f, 22f, 194f, 9f, 211f, 14f)
+                cubic(216f, 33f, 207f, 51f, 197f, 65f)
+
+                cubic(222f, 42f, 240f, 37f, 251f, 45f)
+                cubic(245f, 67f, 226f, 83f, 211f, 91f)
+
+                cubic(176f, 109f, 126f, 103f, 103f, 72f)
                 close()
             }
 
             drawPath(
                 topLock,
-                Color(0xFFFF5A9B),
+                Brush.linearGradient(
+                    listOf(
+                        Color(0xFFFF83B5),
+                        Color(0xFFFF3D91),
+                        Color(0xFFCB075C),
+                    ),
+                    start = point(105f, 0f),
+                    end = point(220f, 105f),
+                ),
             )
 
-            // Reflejos sobre el cabello
+            // Mechones interiores para dar profundidad
             drawPath(
-                curved(112f, 34f) {
-                    cubic(119f, 25f, 125f, 31f, 132f, 52f)
-                    cubic(122f, 45f, 116f, 41f, 112f, 34f)
+                curved(91f, 48f) {
+                    cubic(102f, 28f, 111f, 25f, 122f, 51f)
+                    cubic(112f, 46f, 102f, 45f, 91f, 48f)
                     close()
                 },
-                Color(0xFFFFA2C7).copy(alpha = 0.75f),
+                Color(0xFFFFB0D0),
             )
 
             drawPath(
-                curved(185f, 39f) {
-                    cubic(195f, 28f, 203f, 31f, 209f, 46f)
-                    cubic(198f, 42f, 191f, 41f, 185f, 39f)
+                curved(164f, 42f) {
+                    cubic(177f, 16f, 190f, 17f, 199f, 43f)
+                    cubic(185f, 35f, 175f, 37f, 164f, 42f)
                     close()
                 },
-                Color(0xFFFF9FC5).copy(alpha = 0.7f),
+                Color(0xFFFFA1C8),
+            )
+
+            drawPath(
+                curved(213f, 57f) {
+                    cubic(228f, 42f, 241f, 43f, 246f, 58f)
+                    cubic(234f, 55f, 223f, 57f, 213f, 67f)
+                    close()
+                },
+                Color(0xFFFF8DBD),
             )
 
             // Puntas verdes entre los mechones
