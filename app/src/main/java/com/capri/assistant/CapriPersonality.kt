@@ -6,7 +6,8 @@ enum class CapriMood {
     HAPPY,
     THINKING,
     CURIOUS,
-    SURPRISED
+    SURPRISED,
+    ANGRY
 }
 
 data class CapriResponse(
@@ -28,10 +29,23 @@ object CapriPersonality {
             text.isBlank() ->
                 CapriResponse("Estoy escuchando.", CapriMood.NORMAL)
 
-            text.contains("hola") || text.contains("buenas") || text == "hey" ->
+            text.contains("hola") ||
+            text.contains("buenas") ||
+            text == "hey" ->
                 CapriResponse(
                     "Vaya, apareciste. Hola. ¿Qué necesitas?",
                     CapriMood.HAPPY
+                )
+
+            text.contains("enojada") ||
+            text.contains("enojado") ||
+            text.contains("molesta") ||
+            text.contains("molesto") ||
+            text.contains("furiosa") ||
+            text.contains("furioso") ->
+                CapriResponse(
+                    "Vaya, parece que tenemos un problema. Cuéntame qué ocurrió.",
+                    CapriMood.ANGRY
                 )
 
             text.contains("quien eres") ||
@@ -48,7 +62,8 @@ object CapriPersonality {
                     CapriMood.HAPPY
                 )
 
-            text.contains("ayuda") || text.contains("que puedes hacer") ->
+            text.contains("ayuda") ||
+            text.contains("que puedes hacer") ->
                 CapriResponse(
                     "Puedo conversar y ayudarte con información básica. Mis capacidades todavía están en desarrollo.",
                     CapriMood.CURIOUS
