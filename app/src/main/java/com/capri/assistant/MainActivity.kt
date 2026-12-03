@@ -282,7 +282,7 @@ private fun CapriAvatar(
 
     val imageRes = when (mood) {
         CapriMood.NORMAL ->
-            R.drawable.grok_1796266449249
+            R.drawable.capri_normal
 
         CapriMood.HAPPY ->
             R.drawable.capri_feliz
