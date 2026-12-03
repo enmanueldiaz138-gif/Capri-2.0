@@ -295,6 +295,9 @@ private fun CapriAvatar(
 
         CapriMood.SURPRISED ->
             R.drawable.capri_sorprendida
+
+        CapriMood.ANGRY ->
+            R.drawable.capri_enojada
     }
 
     val moodName = when (mood) {
@@ -303,6 +306,7 @@ private fun CapriAvatar(
         CapriMood.THINKING -> "PENSATIVA"
         CapriMood.CURIOUS -> "CURIOSA"
         CapriMood.SURPRISED -> "SORPRENDIDA"
+        CapriMood.ANGRY -> "ENOJADA"
     }
 
     Column(
