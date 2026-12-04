@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -76,6 +77,7 @@ private const val WelcomeText =
     "Hola. Soy CAPRI. Sistemas activos. ¿Qué necesitas?"
 
 private const val MaxMessageLength = 400
+private const val MaxHistoryMessages = 12
 
 private const val CapriWorkerUrl =
     "https://capri-ai-bridge.enmanueldiaz138.workers.dev"
@@ -83,6 +85,16 @@ private const val CapriWorkerUrl =
 private data class ChatLine(
     val fromUser: Boolean,
     val text: String
+)
+
+private data class ConversationMessage(
+    val role: String,
+    val content: String
+)
+
+private data class CapriApiResult(
+    val reply: String,
+    val successful: Boolean
 )
 
 private val chatLinesSaver = listSaver<List<ChatLine>, String>(
@@ -101,6 +113,27 @@ private val chatLinesSaver = listSaver<List<ChatLine>, String>(
         }
     },
 )
+
+private val conversationSaver =
+    listSaver<List<ConversationMessage>, String>(
+        save = { messages ->
+            messages.flatMap {
+                listOf(it.role, it.content)
+            }
+        },
+        restore = { saved ->
+            if (saved.size % 2 != 0) {
+                emptyList()
+            } else {
+                saved.chunked(2).map {
+                    ConversationMessage(
+                        role = it[0],
+                        content = it[1]
+                    )
+                }
+            }
+        }
+    )
 
 @Composable
 private fun CapriTheme(content: @Composable () -> Unit) {
@@ -138,6 +171,12 @@ private fun CapriChat() {
 
     var lines by rememberSaveable(stateSaver = chatLinesSaver) {
         mutableStateOf(listOf(ChatLine(false, WelcomeText)))
+    }
+
+    var conversationHistory by rememberSaveable(
+        stateSaver = conversationSaver
+    ) {
+        mutableStateOf(emptyList<ConversationMessage>())
     }
 
     val listState = rememberLazyListState()
@@ -181,6 +220,12 @@ private fun CapriChat() {
 
         val localResponse = CapriPersonality.respond(message)
 
+        // Guardamos una copia del contexto anterior
+        // antes de agregar el mensaje actual.
+        val previousHistory = conversationHistory.takeLast(
+            MaxHistoryMessages
+        )
+
         currentMood = CapriMood.THINKING
         isSpeaking = true
 
@@ -189,15 +234,32 @@ private fun CapriChat() {
             ChatLine(false, "Conectando con mi núcleo de inteligencia...")
 
         scope.launch {
-            val result = try {
-                askCapri(accessToken, message)
+            val apiResult = try {
+                askCapri(
+                    token = accessToken,
+                    message = message,
+                    history = previousHistory
+                )
             } catch (e: Exception) {
-                "No pude conectar con mi núcleo de inteligencia. " +
-                    "Comprueba tu conexión e inténtalo nuevamente."
+                CapriApiResult(
+                    reply = "No pude conectar con mi núcleo de inteligencia. " +
+                        "Comprueba tu conexión e inténtalo nuevamente.",
+                    successful = false
+                )
             }
 
             lines = lines.dropLast(1) +
-                ChatLine(false, result)
+                ChatLine(false, apiResult.reply)
+
+            // Solo guardamos conversaciones que recibieron
+            // una respuesta correcta del servidor.
+            if (apiResult.successful) {
+                conversationHistory = (
+                    previousHistory +
+                        ConversationMessage("user", message) +
+                        ConversationMessage("assistant", apiResult.reply)
+                    ).takeLast(MaxHistoryMessages)
+            }
 
             currentMood = localResponse.mood
             isSpeaking = false
@@ -265,8 +327,9 @@ private fun CapriChat() {
 
 private suspend fun askCapri(
     token: String,
-    message: String
-): String = withContext(Dispatchers.IO) {
+    message: String,
+    history: List<ConversationMessage>
+): CapriApiResult = withContext(Dispatchers.IO) {
 
     val connection = URL(CapriWorkerUrl)
         .openConnection() as HttpURLConnection
@@ -287,8 +350,19 @@ private suspend fun askCapri(
             "Bearer $token"
         )
 
+        val historyArray = JSONArray()
+
+        history.takeLast(MaxHistoryMessages).forEach { item ->
+            historyArray.put(
+                JSONObject()
+                    .put("role", item.role)
+                    .put("content", item.content)
+            )
+        }
+
         val requestBody = JSONObject()
             .put("message", message)
+            .put("history", historyArray)
             .toString()
 
         connection.outputStream.use { output ->
@@ -308,21 +382,29 @@ private suspend fun askCapri(
         }.orEmpty()
 
         if (status == 401) {
-            return@withContext "El token de acceso no es válido. Revisa la configuración."
+            return@withContext CapriApiResult(
+                "El token de acceso no es válido. Revisa la configuración.",
+                false
+            )
         }
 
         if (status !in 200..299) {
-            return@withContext "El servidor respondió con un error ($status)."
+            return@withContext CapriApiResult(
+                "El servidor respondió con un error ($status).",
+                false
+            )
         }
 
         val json = JSONObject(responseText)
 
-        json.optString(
+        val reply = json.optString(
             "reply",
             "No recibí una respuesta válida de Groq."
         ).ifBlank {
             "No recibí una respuesta válida de Groq."
         }
+
+        CapriApiResult(reply, true)
 
     } finally {
         connection.disconnect()
