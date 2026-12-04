@@ -35,11 +35,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,7 +74,11 @@ private val CapriPurple = Color(0xFF9A55FF)
 
 private const val WelcomeText =
     "Hola. Soy CAPRI. Sistemas activos. ¿Qué necesitas?"
+
 private const val MaxMessageLength = 400
+
+private const val CapriWorkerUrl =
+    "https://capri-ai-bridge.enmanueldiaz138.workers.dev"
 
 private data class ChatLine(
     val fromUser: Boolean,
@@ -110,10 +119,23 @@ private fun CapriTheme(content: @Composable () -> Unit) {
 @Composable
 private fun CapriChat() {
     var draft by rememberSaveable { mutableStateOf("") }
+
+    var accessToken by remember {
+        mutableStateOf("")
+    }
+
+    var showSettings by rememberSaveable {
+        mutableStateOf(true)
+    }
+
     var currentMood by rememberSaveable {
         mutableStateOf(CapriMood.NORMAL)
     }
-    var isSpeaking by remember { mutableStateOf(false) }
+
+    var isSpeaking by remember {
+        mutableStateOf(false)
+    }
+
     var lines by rememberSaveable(stateSaver = chatLinesSaver) {
         mutableStateOf(listOf(ChatLine(false, WelcomeText)))
     }
@@ -129,9 +151,8 @@ private fun CapriChat() {
 
     fun send() {
         val message = draft.trim()
-        if (message.isEmpty() || isSpeaking) return
 
-        draft = ""
+        if (message.isEmpty() || isSpeaking) return
 
         if (message.length > MaxMessageLength) {
             lines = lines +
@@ -140,25 +161,45 @@ private fun CapriChat() {
                     false,
                     "Ese mensaje es demasiado largo. Intenta resumirlo."
                 )
+            draft = ""
             return
         }
 
-        val response = CapriPersonality.respond(message)
-        currentMood = response.mood
+        if (accessToken.isBlank()) {
+            showSettings = true
+            lines = lines +
+                ChatLine(true, message) +
+                ChatLine(
+                    false,
+                    "Primero configura el token de conexión en los ajustes."
+                )
+            draft = ""
+            return
+        }
+
+        draft = ""
+
+        val localResponse = CapriPersonality.respond(message)
+
+        currentMood = CapriMood.THINKING
+        isSpeaking = true
 
         lines = lines +
             ChatLine(true, message) +
-            ChatLine(false, response.text)
-
-        isSpeaking = true
+            ChatLine(false, "Conectando con mi núcleo de inteligencia...")
 
         scope.launch {
-            delay(
-                (response.text.length * 45L).coerceIn(
-                    1200L,
-                    5000L
-                )
-            )
+            val result = try {
+                askCapri(accessToken, message)
+            } catch (e: Exception) {
+                "No pude conectar con mi núcleo de inteligencia. " +
+                    "Comprueba tu conexión e inténtalo nuevamente."
+            }
+
+            lines = lines.dropLast(1) +
+                ChatLine(false, result)
+
+            currentMood = localResponse.mood
             isSpeaking = false
         }
     }
@@ -170,14 +211,28 @@ private fun CapriChat() {
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .imePadding(),
     ) {
-        ChatHeader()
+        ChatHeader(
+            onSettings = {
+                showSettings = !showSettings
+            }
+        )
+
+        if (showSettings) {
+            ConnectionSettings(
+                token = accessToken,
+                onTokenChange = { accessToken = it },
+                onClose = {
+                    showSettings = false
+                }
+            )
+        }
 
         CapriAvatar(
             mood = currentMood,
             isSpeaking = isSpeaking,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(300.dp),
+                .height(260.dp),
         )
 
         LazyColumn(
@@ -203,12 +258,165 @@ private fun CapriChat() {
             draft = draft,
             onDraftChange = { draft = it },
             onSend = ::send,
+            enabled = !isSpeaking
+        )
+    }
+}
+
+private suspend fun askCapri(
+    token: String,
+    message: String
+): String = withContext(Dispatchers.IO) {
+
+    val connection = URL(CapriWorkerUrl)
+        .openConnection() as HttpURLConnection
+
+    try {
+        connection.requestMethod = "POST"
+        connection.connectTimeout = 15000
+        connection.readTimeout = 60000
+        connection.doOutput = true
+
+        connection.setRequestProperty(
+            "Content-Type",
+            "application/json"
+        )
+
+        connection.setRequestProperty(
+            "Authorization",
+            "Bearer $token"
+        )
+
+        val requestBody = JSONObject()
+            .put("message", message)
+            .toString()
+
+        connection.outputStream.use { output ->
+            output.write(requestBody.toByteArray(Charsets.UTF_8))
+        }
+
+        val status = connection.responseCode
+
+        val responseText = (
+            if (status in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+        )?.bufferedReader()?.use {
+            it.readText()
+        }.orEmpty()
+
+        if (status == 401) {
+            return@withContext "El token de acceso no es válido. Revisa la configuración."
+        }
+
+        if (status !in 200..299) {
+            return@withContext "El servidor respondió con un error ($status)."
+        }
+
+        val json = JSONObject(responseText)
+
+        json.optString(
+            "reply",
+            "No recibí una respuesta válida de Groq."
+        ).ifBlank {
+            "No recibí una respuesta válida de Groq."
+        }
+
+    } finally {
+        connection.disconnect()
+    }
+}
+
+@Composable
+private fun ConnectionSettings(
+    token: String,
+    onTokenChange: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .background(
+                Color(0xFF10101A),
+                RoundedCornerShape(14.dp)
+            )
+            .border(
+                1.dp,
+                CapriGreen.copy(alpha = 0.55f),
+                RoundedCornerShape(14.dp)
+            )
+            .padding(12.dp)
+    ) {
+        Text(
+            "CONFIGURACIÓN DEL NÚCLEO",
+            color = CapriGreen,
+            fontSize = 11.sp,
+            letterSpacing = 1.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        OutlinedTextField(
+            value = token,
+            onValueChange = onTokenChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = {
+                Text("Token de acceso")
+            },
+            placeholder = {
+                Text("Introduce tu CAPRI_ACCESS_TOKEN")
+            },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(
+                imeAction = ImeAction.Done
+            ),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = CapriText,
+                unfocusedTextColor = CapriText,
+                focusedBorderColor = CapriGreen,
+                unfocusedBorderColor = CapriLine,
+                cursorColor = CapriGreen,
+            )
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (token.isNotBlank()) "TOKEN INTRODUCIDO" else "SIN CONFIGURAR",
+                color = if (token.isNotBlank()) CapriGreen else CapriMuted,
+                fontSize = 10.sp,
+                modifier = Modifier.weight(1f)
+            )
+
+            TextButton(onClick = onClose) {
+                Text(
+                    "CERRAR",
+                    color = CapriPink
+                )
+            }
+        }
+
+        Text(
+            "El token se conserva solo mientras la aplicación permanece abierta.",
+            color = CapriMuted,
+            fontSize = 10.sp
         )
     }
 }
 
 @Composable
-private fun ChatHeader() {
+private fun ChatHeader(
+    onSettings: () -> Unit
+) {
     Column(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -231,6 +439,14 @@ private fun ChatHeader() {
             )
 
             Spacer(Modifier.weight(1f))
+
+            TextButton(onClick = onSettings) {
+                Text(
+                    "AJUSTES",
+                    color = CapriGreen,
+                    fontSize = 10.sp
+                )
+            }
 
             Text(
                 "HOLOGRAM",
@@ -281,23 +497,12 @@ private fun CapriAvatar(
     )
 
     val imageRes = when (mood) {
-        CapriMood.NORMAL ->
-            R.drawable.capri_normal
-
-        CapriMood.HAPPY ->
-            R.drawable.capri_feliz
-
-        CapriMood.THINKING ->
-            R.drawable.capri_seria
-
-        CapriMood.CURIOUS ->
-            R.drawable.capri_curiosa
-
-        CapriMood.SURPRISED ->
-            R.drawable.capri_sorprendida
-
-        CapriMood.ANGRY ->
-            R.drawable.capri_enojada
+        CapriMood.NORMAL -> R.drawable.capri_normal
+        CapriMood.HAPPY -> R.drawable.capri_feliz
+        CapriMood.THINKING -> R.drawable.capri_seria
+        CapriMood.CURIOUS -> R.drawable.capri_curiosa
+        CapriMood.SURPRISED -> R.drawable.capri_sorprendida
+        CapriMood.ANGRY -> R.drawable.capri_enojada
     }
 
     val moodName = when (mood) {
@@ -325,9 +530,7 @@ private fun CapriAvatar(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            CapriPink.copy(
-                                alpha = 0.22f * glow
-                            ),
+                            CapriPink.copy(alpha = 0.22f * glow),
                             CapriPurple.copy(alpha = 0.10f),
                             Color.Transparent
                         ),
@@ -385,6 +588,7 @@ private fun ChatBubble(line: ChatLine) {
     }
 
     val accent = if (mine) CapriPink else CapriGreen
+
     val fill = if (mine) {
         Color(0xFF1A121C)
     } else {
@@ -436,6 +640,7 @@ private fun ComposerBar(
     draft: String,
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
+    enabled: Boolean
 ) {
     Row(
         modifier = Modifier
@@ -450,6 +655,7 @@ private fun ComposerBar(
             value = draft,
             onValueChange = onDraftChange,
             modifier = Modifier.weight(1f),
+            enabled = enabled,
             placeholder = {
                 Text("Escribe aquí")
             },
@@ -480,7 +686,7 @@ private fun ComposerBar(
 
         Button(
             onClick = onSend,
-            enabled = draft.isNotBlank(),
+            enabled = draft.isNotBlank() && enabled,
             modifier = Modifier.height(56.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
@@ -506,6 +712,7 @@ private fun CapriMark(modifier: Modifier = Modifier) {
             size.width / 2f,
             size.height / 2f
         )
+
         val radius = size.minDimension / 2f
 
         drawCircle(
