@@ -28,33 +28,62 @@ data class CapriCoreDecision(
 class CapriCore {
 
     /**
-     * Coordina las tareas respetando la prioridad
-     * de las interacciones del usuario.
+     * Calcula la prioridad de una tarea.
+     * La interacción del usuario siempre tiene prioridad máxima.
      */
+    private fun calculatePriority(task: CapriTaskRequest): Int {
+        val importance = task.importance.coerceIn(0, 10)
 
+        val basePriority = when (task.type) {
+            CapriTaskType.USER_INTERACTION -> 100
+            CapriTaskType.BACKGROUND_RESEARCH -> 50
+            CapriTaskType.PROJECT_PREPARATION -> 40
+            CapriTaskType.MAINTENANCE -> 30
+        }
+
+        return basePriority + importance
+    }
+
+    /**
+     * Coordina tareas respetando prioridades y pausas.
+     */
     fun coordinate(
         incoming: CapriTaskRequest,
         background: CapriTaskRequest?
     ): CapriCoreDecision {
 
-        if (incoming.type == CapriTaskType.USER_INTERACTION) {
-
-            val pauseBackground = background != null &&
-                background.type != CapriTaskType.USER_INTERACTION &&
-                background.canPause
-
+        if (background == null) {
             return CapriCoreDecision(
                 handleIncomingTask = true,
-                pauseBackgroundTask = pauseBackground,
-                explanation = "La interacción del usuario tiene prioridad."
+                pauseBackgroundTask = false,
+                explanation = "No hay tareas en segundo plano que coordinar."
             )
+        }
+
+        val incomingPriority = calculatePriority(incoming)
+        val backgroundPriority = calculatePriority(background)
+
+        val shouldPause =
+            background.type != CapriTaskType.USER_INTERACTION &&
+            background.canPause &&
+            incomingPriority > backgroundPriority
+
+        val explanation = when {
+            shouldPause ->
+                "La tarea entrante tiene mayor prioridad. Se solicita pausar la tarea secundaria."
+
+            incomingPriority > backgroundPriority &&
+                !background.canPause ->
+                "La tarea entrante tiene mayor prioridad, pero la tarea secundaria no puede pausarse."
+
+            else ->
+                "Las prioridades permiten que la tarea secundaria continúe."
         }
 
         return CapriCoreDecision(
             handleIncomingTask = true,
-            pauseBackgroundTask = false,
-            explanation = "La tarea puede continuar según los recursos disponibles."
+            pauseBackgroundTask = shouldPause,
+            explanation = explanation
         )
     }
 }
-
