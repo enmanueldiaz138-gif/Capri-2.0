@@ -5,6 +5,8 @@ import com.capri.assistant.values.CapriValues
 import com.capri.assistant.personality.CapriPersonality
 import com.capri.assistant.reasoning.CapriReasoning
 import com.capri.assistant.reasoning.CapriAnalysis
+import com.capri.assistant.expression.CapriExpression
+import com.capri.assistant.expression.CapriExpressionState
 
 /**
  * CAPRI CORE
@@ -34,13 +36,10 @@ class CapriCore {
 
     // IDENTIDAD
 
-    fun getIdentity(): String {
-        return CapriIdentity.NATURE
-    }
+    fun getIdentity(): String = CapriIdentity.NATURE
 
-    fun getProtectedPrinciples(): List<String> {
-        return CapriIdentity.protectedPrinciples.toList()
-    }
+    fun getProtectedPrinciples(): List<String> =
+        CapriIdentity.protectedPrinciples.toList()
 
     // VALORES Y SEGURIDAD
 
@@ -58,22 +57,30 @@ class CapriCore {
 
     // PERSONALIDAD
 
-    fun getPersonalityTraits(): List<String> {
-        return CapriPersonality.coreTraits.toList()
-    }
+    fun getPersonalityTraits(): List<String> =
+        CapriPersonality.coreTraits.toList()
 
-    fun getCommunicationStyle(): List<String> {
-        return CapriPersonality.communicationStyle.toList()
-    }
+    fun getCommunicationStyle(): List<String> =
+        CapriPersonality.communicationStyle.toList()
 
-    fun getPersonalityRule(): String {
-        return CapriPersonality.PERSONALITY_RULE
-    }
+    fun getPersonalityRule(): String =
+        CapriPersonality.PERSONALITY_RULE
 
     // RAZONAMIENTO
 
-    fun analyzeMessage(message: String): CapriAnalysis {
-        return CapriReasoning.analyze(message)
+    fun analyzeMessage(message: String): CapriAnalysis =
+        CapriReasoning.analyze(message)
+
+    // EXPRESIONES
+
+    fun getExpressionImage(
+        state: CapriExpressionState
+    ): String {
+        return CapriExpression.imageFor(state)
+    }
+
+    fun getAvailableExpressions(): List<CapriExpressionState> {
+        return CapriExpressionState.values().toList()
     }
 
     // COORDINACIÓN DE TAREAS
