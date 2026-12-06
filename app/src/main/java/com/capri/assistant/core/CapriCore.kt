@@ -9,6 +9,8 @@ import com.capri.assistant.expression.CapriExpression
 import com.capri.assistant.expression.CapriExpressionState
 import com.capri.assistant.interests.CapriInterests
 import com.capri.assistant.interests.CapriInterest
+import com.capri.assistant.initiative.CapriInitiative
+import com.capri.assistant.initiative.CapriProposal
 
 /**
  * CAPRI CORE
@@ -86,6 +88,28 @@ class CapriCore {
 
     fun getInitialInterests(): List<CapriInterest> =
         CapriInterests.getInitialInterests()
+
+    // INICIATIVA
+
+    fun createProposal(
+        title: String,
+        reason: String,
+        importance: Int
+    ): CapriProposal? =
+        CapriInitiative.createProposal(
+            title,
+            reason,
+            importance
+        )
+
+    fun shouldSuggestProposal(
+        proposal: CapriProposal,
+        userIsBusy: Boolean
+    ): Boolean =
+        CapriInitiative.shouldSuggest(
+            proposal,
+            userIsBusy
+        )
 
     // COORDINACIÓN DE TAREAS
 
