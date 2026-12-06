@@ -3,6 +3,8 @@ package com.capri.assistant.core
 
 import com.capri.assistant.values.CapriValues
 import com.capri.assistant.personality.CapriPersonality
+import com.capri.assistant.reasoning.CapriReasoning
+import com.capri.assistant.reasoning.CapriAnalysis
 
 /**
  * CAPRI CORE
@@ -66,6 +68,12 @@ class CapriCore {
 
     fun getPersonalityRule(): String {
         return CapriPersonality.PERSONALITY_RULE
+    }
+
+    // RAZONAMIENTO
+
+    fun analyzeMessage(message: String): CapriAnalysis {
+        return CapriReasoning.analyze(message)
     }
 
     // COORDINACIÓN DE TAREAS
