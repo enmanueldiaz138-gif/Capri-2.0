@@ -11,6 +11,9 @@ import com.capri.assistant.interests.CapriInterests
 import com.capri.assistant.interests.CapriInterest
 import com.capri.assistant.initiative.CapriInitiative
 import com.capri.assistant.initiative.CapriProposal
+import com.capri.assistant.activity.CapriActivity
+import com.capri.assistant.activity.CapriActivityTask
+import com.capri.assistant.activity.CapriTaskStatus
 
 /**
  * CAPRI CORE
@@ -110,6 +113,33 @@ class CapriCore {
             proposal,
             userIsBusy
         )
+
+    // ACTIVIDAD
+
+    fun createActivityTask(
+        id: String,
+        description: String,
+        importance: Int = 5,
+        canPause: Boolean = true
+    ): CapriActivityTask? =
+        CapriActivity.createTask(
+            id,
+            description,
+            importance,
+            canPause
+        )
+
+    fun updateActivityTask(
+        task: CapriActivityTask,
+        newStatus: CapriTaskStatus
+    ): CapriActivityTask =
+        CapriActivity.updateStatus(
+            task,
+            newStatus
+        )
+
+    fun getAvailableTaskStatuses(): List<CapriTaskStatus> =
+        CapriTaskStatus.values().toList()
 
     // COORDINACIÓN DE TAREAS
 
