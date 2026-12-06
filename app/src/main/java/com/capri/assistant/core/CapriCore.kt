@@ -14,6 +14,9 @@ import com.capri.assistant.initiative.CapriProposal
 import com.capri.assistant.activity.CapriActivity
 import com.capri.assistant.activity.CapriActivityTask
 import com.capri.assistant.activity.CapriTaskStatus
+import com.capri.assistant.experience.CapriExperience
+import com.capri.assistant.experience.CapriExperienceEntry
+import com.capri.assistant.experience.ExperienceType
 
 /**
  * CAPRI CORE
@@ -140,6 +143,36 @@ class CapriCore {
 
     fun getAvailableTaskStatuses(): List<CapriTaskStatus> =
         CapriTaskStatus.values().toList()
+
+    // EXPERIENCIAS
+
+    fun registerExperience(
+        id: String,
+        description: String,
+        type: ExperienceType,
+        importance: Int = 5,
+        confirmed: Boolean = false
+    ): CapriExperienceEntry? =
+        CapriExperience.register(
+            id,
+            description,
+            type,
+            importance,
+            confirmed
+        )
+
+    fun getExperiences(): List<CapriExperienceEntry> =
+        CapriExperience.getAll()
+
+    fun getExperiencesByType(
+        type: ExperienceType
+    ): List<CapriExperienceEntry> =
+        CapriExperience.getByType(type)
+
+    fun getImportantExperiences(
+        minimumImportance: Int = 7
+    ): List<CapriExperienceEntry> =
+        CapriExperience.getImportant(minimumImportance)
 
     // COORDINACIÓN DE TAREAS
 
