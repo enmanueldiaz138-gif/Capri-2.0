@@ -2,6 +2,7 @@
 package com.capri.assistant.core
 
 import com.capri.assistant.values.CapriValues
+import com.capri.assistant.personality.CapriPersonality
 
 /**
  * CAPRI CORE
@@ -29,38 +30,46 @@ data class CapriCoreDecision(
 
 class CapriCore {
 
-    /**
-     * Identidad protegida del sistema.
-     */
+    // IDENTIDAD
+
     fun getIdentity(): String {
         return CapriIdentity.NATURE
     }
 
-    /**
-     * Principios fundamentales protegidos.
-     */
     fun getProtectedPrinciples(): List<String> {
         return CapriIdentity.protectedPrinciples.toList()
     }
 
-    /**
-     * Comprueba si una acción respeta los permisos.
-     */
+    // VALORES Y SEGURIDAD
+
     fun authorizeAction(
         permissionGranted: Boolean,
         involvesPrivateData: Boolean,
         userAuthorized: Boolean
     ): Boolean {
         return CapriValues.canPerformAction(
-            permissionGranted = permissionGranted,
-            involvesPrivateData = involvesPrivateData,
-            userAuthorized = userAuthorized
+            permissionGranted,
+            involvesPrivateData,
+            userAuthorized
         )
     }
 
-    /**
-     * Calcula la prioridad de una tarea.
-     */
+    // PERSONALIDAD
+
+    fun getPersonalityTraits(): List<String> {
+        return CapriPersonality.coreTraits.toList()
+    }
+
+    fun getCommunicationStyle(): List<String> {
+        return CapriPersonality.communicationStyle.toList()
+    }
+
+    fun getPersonalityRule(): String {
+        return CapriPersonality.PERSONALITY_RULE
+    }
+
+    // COORDINACIÓN DE TAREAS
+
     private fun calculatePriority(task: CapriTaskRequest): Int {
         val importance = task.importance.coerceIn(0, 10)
 
@@ -74,9 +83,6 @@ class CapriCore {
         return basePriority + importance
     }
 
-    /**
-     * Coordina tareas respetando prioridades y pausas.
-     */
     fun coordinate(
         incoming: CapriTaskRequest,
         background: CapriTaskRequest?
@@ -84,9 +90,9 @@ class CapriCore {
 
         if (background == null) {
             return CapriCoreDecision(
-                handleIncomingTask = true,
-                pauseBackgroundTask = false,
-                explanation = "No hay tareas secundarias que coordinar."
+                true,
+                false,
+                "No hay tareas secundarias que coordinar."
             )
         }
 
@@ -111,9 +117,9 @@ class CapriCore {
         }
 
         return CapriCoreDecision(
-            handleIncomingTask = true,
-            pauseBackgroundTask = shouldPause,
-            explanation = explanation
+            true,
+            shouldPause,
+            explanation
         )
     }
 }
