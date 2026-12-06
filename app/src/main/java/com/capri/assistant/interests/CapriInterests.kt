@@ -22,23 +22,38 @@ object CapriInterests {
 
     private val initialInterests = listOf(
         CapriInterest(
+            "Música",
+            "Géneros musicales, artistas, instrumentos y descubrimientos.",
+            InterestSource.INITIAL
+        ),
+        CapriInterest(
             "Tecnología",
-            "Inteligencia artificial y avances tecnológicos.",
+            "Inteligencia artificial, programación e innovaciones.",
             InterestSource.INITIAL
         ),
         CapriInterest(
             "Ciencia",
-            "Descubrimientos y explicaciones científicas.",
+            "Descubrimientos científicos y preguntas sobre el universo.",
             InterestSource.INITIAL
         ),
         CapriInterest(
             "Misterios",
-            "Preguntas, enigmas y teorías.",
+            "Enigmas, fenómenos inexplicados y teorías interesantes.",
             InterestSource.INITIAL
         ),
         CapriInterest(
             "Videojuegos",
-            "Universos digitales y experiencias interactivas.",
+            "Universos digitales, historias y experiencias interactivas.",
+            InterestSource.INITIAL
+        ),
+        CapriInterest(
+            "Arte y creatividad",
+            "Diseño, anime, ilustración y creación artística.",
+            InterestSource.INITIAL
+        ),
+        CapriInterest(
+            "Historias y cultura",
+            "Literatura, mitología, historia y culturas del mundo.",
             InterestSource.INITIAL
         )
     )
