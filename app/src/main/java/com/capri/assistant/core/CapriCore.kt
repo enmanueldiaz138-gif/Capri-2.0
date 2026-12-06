@@ -7,6 +7,8 @@ import com.capri.assistant.reasoning.CapriReasoning
 import com.capri.assistant.reasoning.CapriAnalysis
 import com.capri.assistant.expression.CapriExpression
 import com.capri.assistant.expression.CapriExpressionState
+import com.capri.assistant.interests.CapriInterests
+import com.capri.assistant.interests.CapriInterest
 
 /**
  * CAPRI CORE
@@ -47,13 +49,12 @@ class CapriCore {
         permissionGranted: Boolean,
         involvesPrivateData: Boolean,
         userAuthorized: Boolean
-    ): Boolean {
-        return CapriValues.canPerformAction(
+    ): Boolean =
+        CapriValues.canPerformAction(
             permissionGranted,
             involvesPrivateData,
             userAuthorized
         )
-    }
 
     // PERSONALIDAD
 
@@ -75,13 +76,16 @@ class CapriCore {
 
     fun getExpressionImage(
         state: CapriExpressionState
-    ): String {
-        return CapriExpression.imageFor(state)
-    }
+    ): String =
+        CapriExpression.imageFor(state)
 
-    fun getAvailableExpressions(): List<CapriExpressionState> {
-        return CapriExpressionState.values().toList()
-    }
+    fun getAvailableExpressions(): List<CapriExpressionState> =
+        CapriExpressionState.values().toList()
+
+    // INTERESES
+
+    fun getInitialInterests(): List<CapriInterest> =
+        CapriInterests.getInitialInterests()
 
     // COORDINACIÓN DE TAREAS
 
