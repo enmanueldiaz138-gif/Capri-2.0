@@ -17,6 +17,9 @@ import com.capri.assistant.activity.CapriTaskStatus
 import com.capri.assistant.experience.CapriExperience
 import com.capri.assistant.experience.CapriExperienceEntry
 import com.capri.assistant.experience.ExperienceType
+import com.capri.assistant.learning.CapriLearning
+import com.capri.assistant.learning.CapriLearningEntry
+import com.capri.assistant.learning.LearningSubject
 
 /**
  * CAPRI CORE
@@ -173,6 +176,36 @@ class CapriCore {
         minimumImportance: Int = 7
     ): List<CapriExperienceEntry> =
         CapriExperience.getImportant(minimumImportance)
+
+    // APRENDIZAJE
+
+    fun registerLearningObservation(
+        id: String,
+        evidenceId: String,
+        subject: LearningSubject,
+        observation: String,
+        containsPrivateData: Boolean = false,
+        authorized: Boolean = false
+    ): CapriLearningEntry? =
+        CapriLearning.observe(
+            id,
+            evidenceId,
+            subject,
+            observation,
+            containsPrivateData,
+            authorized
+        )
+
+    fun getLearnings(): List<CapriLearningEntry> =
+        CapriLearning.getAll()
+
+    fun getLearningsBySubject(
+        subject: LearningSubject
+    ): List<CapriLearningEntry> =
+        CapriLearning.getBySubject(subject)
+
+    fun rejectLearning(id: String): Boolean =
+        CapriLearning.reject(id)
 
     // COORDINACIÓN DE TAREAS
 
