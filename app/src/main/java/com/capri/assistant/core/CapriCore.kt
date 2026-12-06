@@ -1,6 +1,8 @@
 
 package com.capri.assistant.core
 
+import com.capri.assistant.values.CapriValues
+
 /**
  * CAPRI CORE
  * Núcleo coordinador de CAPRI 2.0.
@@ -28,8 +30,36 @@ data class CapriCoreDecision(
 class CapriCore {
 
     /**
+     * Identidad protegida del sistema.
+     */
+    fun getIdentity(): String {
+        return CapriIdentity.NATURE
+    }
+
+    /**
+     * Principios fundamentales protegidos.
+     */
+    fun getProtectedPrinciples(): List<String> {
+        return CapriIdentity.protectedPrinciples.toList()
+    }
+
+    /**
+     * Comprueba si una acción respeta los permisos.
+     */
+    fun authorizeAction(
+        permissionGranted: Boolean,
+        involvesPrivateData: Boolean,
+        userAuthorized: Boolean
+    ): Boolean {
+        return CapriValues.canPerformAction(
+            permissionGranted = permissionGranted,
+            involvesPrivateData = involvesPrivateData,
+            userAuthorized = userAuthorized
+        )
+    }
+
+    /**
      * Calcula la prioridad de una tarea.
-     * La interacción del usuario siempre tiene prioridad máxima.
      */
     private fun calculatePriority(task: CapriTaskRequest): Int {
         val importance = task.importance.coerceIn(0, 10)
@@ -56,7 +86,7 @@ class CapriCore {
             return CapriCoreDecision(
                 handleIncomingTask = true,
                 pauseBackgroundTask = false,
-                explanation = "No hay tareas en segundo plano que coordinar."
+                explanation = "No hay tareas secundarias que coordinar."
             )
         }
 
@@ -74,7 +104,7 @@ class CapriCore {
 
             incomingPriority > backgroundPriority &&
                 !background.canPause ->
-                "La tarea entrante tiene mayor prioridad, pero la tarea secundaria no puede pausarse."
+                "La tarea secundaria no puede pausarse automáticamente."
 
             else ->
                 "Las prioridades permiten que la tarea secundaria continúe."
