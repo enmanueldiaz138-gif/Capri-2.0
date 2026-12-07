@@ -168,26 +168,26 @@ class CapriCore {
      */
 
     fun registerConfirmedObservation(
-        id: String,
-        evidenceId: String,
-        observation: ConversationObservation,
-        userConfirmed: Boolean = false,
-        containsPrivateData: Boolean = false,
-        authorized: Boolean = false
-    ): CapriLearningEntry? {
+    id: String,
+    evidenceId: String,
+    observation: ConversationObservation,
+    userConfirmed: Boolean = false,
+    containsPrivateData: Boolean = false,
+    authorized: Boolean = false
+): CapriLearningEntry? {
 
-        if (!userConfirmed) {
-            return null
-        }
+    if (!userConfirmed) {
+        return null
+    }
 
-        return CapriConversationalIntelligence.registerConfirmedObservation(
-            id = id,
-            evidenceId = evidenceId,
-            observation = observation,
-            containsPrivateData = containsPrivateData,
-            authorized = authorized
-            userConfirmed = userConfirmed
-        )
+    return CapriConversationalIntelligence.registerConfirmedObservation(
+        id = id,
+        evidenceId = evidenceId,
+        observation = observation,
+        containsPrivateData = containsPrivateData,
+        authorized = authorized,
+        userConfirmed = userConfirmed
+    )
     }
 
     fun getConversationalLearnings(): List<CapriLearningEntry> =
