@@ -1,6 +1,8 @@
 
 package com.capri.assistant.core
 
+import java.util.UUID
+
 import com.capri.assistant.values.CapriValues
 import com.capri.assistant.personality.CapriPersonality
 import com.capri.assistant.reasoning.CapriReasoning
@@ -20,12 +22,18 @@ import com.capri.assistant.experience.ExperienceType
 import com.capri.assistant.learning.CapriLearning
 import com.capri.assistant.learning.CapriLearningEntry
 import com.capri.assistant.learning.LearningSubject
-import com.capri.assistant.conversation.CapriConversationAnalysis
+import com.capri.assistant.conversation.CapriConversationalIntelligence
 import com.capri.assistant.conversation.ConversationObservation
+import com.capri.assistant.context.CapriContextManager
+import com.capri.assistant.context.CapriContextEntry
+import com.capri.assistant.context.ContextType
 
 /**
- * CAPRI CORE
- * Núcleo coordinador de CAPRI 2.0.
+ * CAPRI CORE 2.0
+ *
+ * Núcleo coordinador.
+ * Conecta los módulos existentes sin asumir
+ * capacidades que todavía no están implementadas.
  */
 
 enum class CapriTaskType {
@@ -47,14 +55,30 @@ data class CapriCoreDecision(
     val explanation: String
 )
 
+/**
+ * Resultado del análisis de un mensaje.
+ *
+ * El análisis no implica aprendizaje automático.
+ */
+data class CapriConversationResult(
+    val messageId: String,
+    val reasoning: CapriAnalysis,
+    val observation: ConversationObservation?,
+    val contextEntry: CapriContextEntry?
+)
+
 class CapriCore {
 
     // IDENTIDAD
 
-    fun getIdentity(): String = CapriIdentity.NATURE
+    fun getIdentity(): String =
+        CapriIdentity.NATURE
 
     fun getProtectedPrinciples(): List<String> =
         CapriIdentity.protectedPrinciples.toList()
+
+    fun getIdentityRule(): String =
+        CapriIdentity.CORE_RULE
 
     // VALORES Y SEGURIDAD
 
@@ -85,12 +109,116 @@ class CapriCore {
     fun analyzeMessage(message: String): CapriAnalysis =
         CapriReasoning.analyze(message)
 
-    // ANÁLISIS DE CONVERSACIÓN
+    // INTELIGENCIA CONVERSACIONAL
 
     fun analyzeConversationMessage(
         message: String
     ): ConversationObservation? =
-        CapriConversationAnalysis.analyze(message)
+        CapriConversationalIntelligence.analyzeMessage(message)
+
+    /**
+     * Flujo central de recepción de mensajes:
+     * 1. Analiza la intención.
+     * 2. Analiza posibles observaciones.
+     * 3. Registra el mensaje en el contexto temporal.
+     *
+     * No registra aprendizajes automáticamente.
+     */
+    fun processIncomingMessage(
+        message: String,
+        messageId: String = UUID.randomUUID().toString(),
+        importance: Int = 5
+    ): CapriConversationResult? {
+
+        if (message.isBlank() || messageId.isBlank()) {
+            return null
+        }
+
+        val reasoning = CapriReasoning.analyze(message)
+
+        val observation =
+            CapriConversationalIntelligence.analyzeMessage(message)
+
+        val contextEntry = CapriContextManager.register(
+            id = messageId,
+            content = message,
+            type = ContextType.USER_MESSAGE,
+            importance = importance
+        )
+
+        return CapriConversationResult(
+            messageId = messageId,
+            reasoning = reasoning,
+            observation = observation,
+            contextEntry = contextEntry
+        )
+    }
+
+    /**
+     * Aprendizaje conversacional confirmado.
+     * Conserva las restricciones del módulo de inteligencia.
+     */
+    fun registerConfirmedObservation(
+        id: String,
+        evidenceId: String,
+        observation: ConversationObservation,
+        containsPrivateData: Boolean = false,
+        authorized: Boolean = false
+    ): CapriLearningEntry? =
+        CapriConversationalIntelligence.registerConfirmedObservation(
+            id = id,
+            evidenceId = evidenceId,
+            observation = observation,
+            containsPrivateData = containsPrivateData,
+            authorized = authorized
+        )
+
+    fun getConversationalLearnings(): List<CapriLearningEntry> =
+        CapriConversationalIntelligence.getAllLearnings()
+
+    fun getUserLearnings(): List<CapriLearningEntry> =
+        CapriConversationalIntelligence.getUserLearnings()
+
+    fun getCapriLearnings(): List<CapriLearningEntry> =
+        CapriConversationalIntelligence.getCapriLearnings()
+
+    fun rejectConversationalLearning(id: String): Boolean =
+        CapriConversationalIntelligence.rejectLearning(id)
+
+    fun getConversationalLearningCount(): Int =
+        CapriConversationalIntelligence.getLearningCount()
+
+    // CONTEXTO TEMPORAL
+
+    fun registerContext(
+        id: String,
+        content: String,
+        type: ContextType,
+        importance: Int = 5
+    ): CapriContextEntry? =
+        CapriContextManager.register(
+            id,
+            content,
+            type,
+            importance
+        )
+
+    fun getContext(): List<CapriContextEntry> =
+        CapriContextManager.getAll()
+
+    fun getRecentContext(
+        limit: Int = 10
+    ): List<CapriContextEntry> =
+        CapriContextManager.getRecent(limit)
+
+    fun getContextByType(
+        type: ContextType
+    ): List<CapriContextEntry> =
+        CapriContextManager.getByType(type)
+
+    fun clearSessionContext() {
+        CapriContextManager.clear()
+    }
 
     // EXPRESIONES
 
@@ -129,7 +257,7 @@ class CapriCore {
             userIsBusy
         )
 
-    // ACTIVIDAD
+    // ACTIVIDADES
 
     fun createActivityTask(
         id: String,
@@ -186,7 +314,7 @@ class CapriCore {
     ): List<CapriExperienceEntry> =
         CapriExperience.getImportant(minimumImportance)
 
-    // APRENDIZAJE
+    // APRENDIZAJE DIRECTO CONTROLADO
 
     fun registerLearningObservation(
         id: String,
@@ -218,7 +346,10 @@ class CapriCore {
 
     // COORDINACIÓN DE TAREAS
 
-    private fun calculatePriority(task: CapriTaskRequest): Int {
+    private fun calculatePriority(
+        task: CapriTaskRequest
+    ): Int {
+
         val importance = task.importance.coerceIn(0, 10)
 
         val basePriority = when (task.type) {
