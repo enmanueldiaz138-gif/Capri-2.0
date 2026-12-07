@@ -6,12 +6,10 @@ import com.capri.assistant.learning.CapriLearningEntry
 import com.capri.assistant.learning.LearningSubject
 
 /**
- * CAPRI CONVERSATIONAL INTELLIGENCE
+ * CAPRI CONVERSATIONAL INTELLIGENCE 2.0
  *
- * Coordinador de comprensión conversacional y aprendizaje.
- *
- * El análisis y el aprendizaje se mantienen separados:
- * analizar un mensaje NO significa aprenderlo automáticamente.
+ * Coordina comprensión conversacional y aprendizaje.
+ * No convierte automáticamente cada mensaje en aprendizaje.
  */
 
 object CapriConversationalIntelligence {
@@ -24,7 +22,7 @@ object CapriConversationalIntelligence {
         return CapriConversationAnalysis.analyze(message)
     }
 
-    // APRENDIZAJE CONFIRMADO
+    // APRENDIZAJE CONTROLADO
 
     fun registerConfirmedObservation(
         id: String,
@@ -34,7 +32,21 @@ object CapriConversationalIntelligence {
         authorized: Boolean = false
     ): CapriLearningEntry? {
 
+        // Rechazar observaciones inciertas.
+
+        if (observation.context != ConversationContext.DIRECT) {
+            return null
+        }
+
+        // Exigir un nivel mínimo de confianza.
+
         if (observation.confidence < 60) {
+            return null
+        }
+
+        // No registrar señales vacías.
+
+        if (observation.signal == ConversationSignal.NONE) {
             return null
         }
 
@@ -50,31 +62,22 @@ object CapriConversationalIntelligence {
 
     // CONSULTA DE APRENDIZAJES
 
-    fun getAllLearnings(): List<CapriLearningEntry> {
-        return CapriLearning.getAll()
-    }
+    fun getAllLearnings(): List<CapriLearningEntry> =
+        CapriLearning.getAll()
 
-    fun getUserLearnings(): List<CapriLearningEntry> {
-        return CapriLearning.getBySubject(
-            LearningSubject.USER
-        )
-    }
+    fun getUserLearnings(): List<CapriLearningEntry> =
+        CapriLearning.getBySubject(LearningSubject.USER)
 
-    fun getCapriLearnings(): List<CapriLearningEntry> {
-        return CapriLearning.getBySubject(
-            LearningSubject.CAPRI
-        )
-    }
+    fun getCapriLearnings(): List<CapriLearningEntry> =
+        CapriLearning.getBySubject(LearningSubject.CAPRI)
 
     // CORRECCIÓN
 
-    fun rejectLearning(id: String): Boolean {
-        return CapriLearning.reject(id)
-    }
+    fun rejectLearning(id: String): Boolean =
+        CapriLearning.reject(id)
 
     // ESTADO
 
-    fun getLearningCount(): Int {
-        return CapriLearning.getAll().size
-    }
+    fun getLearningCount(): Int =
+        CapriLearning.getAll().size
 }
