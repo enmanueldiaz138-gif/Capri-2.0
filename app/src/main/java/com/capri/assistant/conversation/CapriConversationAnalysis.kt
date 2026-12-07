@@ -1,13 +1,18 @@
 
 package com.capri.assistant.conversation
 
+import java.text.Normalizer
+import java.util.Locale
+
 /**
- * CAPRI CONVERSATION ANALYSIS 2.0
+ * CAPRI CONVERSATION ANALYSIS 2.1
  *
- * Detecta preferencias, intereses, rechazos y cambios.
- * Comprueba el contexto antes de generar una observación.
+ * Analiza señales conversacionales.
+ * Distingue preferencias, intereses, rechazos y cambios.
  *
  * No realiza aprendizajes automáticamente.
+ * Sus resultados son observaciones heurísticas,
+ * no certezas sobre el usuario.
  */
 
 enum class ConversationSignal {
@@ -34,51 +39,96 @@ data class ConversationObservation(
 
 object CapriConversationAnalysis {
 
+    private fun normalize(text: String): String {
+        return Normalizer.normalize(
+            text.lowercase(Locale.ROOT),
+            Normalizer.Form.NFD
+        ).replace(Regex("\\p{Mn}+"), "")
+    }
+
+    private fun containsPhrase(
+        text: String,
+        phrase: String
+    ): Boolean {
+        val escaped = Regex.escape(phrase)
+
+        return Regex(
+            "(?<![\\p{L}\\p{N}])$escaped(?![\\p{L}\\p{N}])"
+        ).containsMatchIn(text)
+    }
+
+    private fun containsAny(
+        text: String,
+        patterns: List<String>
+    ): Boolean {
+        return patterns.any {
+            containsPhrase(text, it)
+        }
+    }
+
     private val changePatterns = listOf(
         "ya no me gusta",
         "antes me gustaba",
         "ahora prefiero",
         "he cambiado de opinion",
-        "he cambiado de opinión",
-        "ya no prefiero"
+        "ya no prefiero",
+        "ahora me gusta mas",
+        "ahora me gusta menos",
+        "mi opinion ha cambiado"
     )
 
     private val dislikePatterns = listOf(
         "no me gusta",
+        "no me gustan",
         "detesto",
         "no soporto",
         "me desagrada",
-        "no me encanta"
+        "no me encanta",
+        "me disgusta",
+        "no disfruto"
     )
 
     private val preferencePatterns = listOf(
         "me gusta",
+        "me gustan",
         "me encanta",
+        "me encantan",
         "prefiero",
-        "disfruto"
+        "disfruto",
+        "me agrada"
     )
 
     private val interestPatterns = listOf(
         "me interesa",
+        "me interesan",
         "quiero aprender",
         "me gustaria conocer",
-        "me gustaría conocer",
+        "me gustaria aprender",
         "me llama la atencion",
-        "me llama la atención"
+        "tengo curiosidad por",
+        "quiero investigar"
+    )
+
+    private val pastPatterns = listOf(
+        "me gustaba",
+        "me gustaban",
+        "me encantaba",
+        "me encantaban",
+        "preferia",
+        "disfrutaba"
     )
 
     private val uncertaintyPatterns = listOf(
         "no se si",
-        "no sé si",
         "quizas",
-        "quizás",
         "tal vez",
         "puede que",
         "creo que",
         "no estoy seguro",
         "no estoy segura",
         "supongo que",
-        "a lo mejor"
+        "a lo mejor",
+        "posiblemente"
     )
 
     private val thirdPartyPatterns = listOf(
@@ -88,10 +138,8 @@ object CapriConversationAnalysis {
         "mi hermana",
         "mi padre",
         "mi papa",
-        "mi papá",
         "mi madre",
         "mi mama",
-        "mi mamá",
         "mi compañero",
         "mi compañera",
         "mi primo",
@@ -100,7 +148,6 @@ object CapriConversationAnalysis {
         "otra persona",
         "otras personas",
         "a el le gusta",
-        "a él le gusta",
         "a ella le gusta",
         "ellos prefieren",
         "ellas prefieren"
@@ -113,55 +160,94 @@ object CapriConversationAnalysis {
         "si me gustase",
         "si yo fuera",
         "en una historia",
-        "por ejemplo"
+        "por ejemplo",
+        "finge que",
+        "hipoteticamente"
     )
+
+    private val preferenceQuestionPatterns = listOf(
+        "te gusta",
+        "te gustan",
+        "me gusta",
+        "me gustan",
+        "que prefiero",
+        "que me gusta",
+        "que me interesa",
+        "crees que me gusta",
+        "sabes que me gusta"
+    )
+
+    private fun isQuoted(text: String): Boolean {
+        val trimmed = text.trim()
+
+        val quotePairs = listOf(
+            '"' to '"',
+            '“' to '”',
+            '‘' to '’',
+            '«' to '»'
+        )
+
+        return quotePairs.any { (start, end) ->
+            trimmed.length >= 2 &&
+                trimmed.first() == start &&
+                trimmed.last() == end
+        }
+    }
 
     fun analyze(
         message: String
     ): ConversationObservation? {
 
         val original = message.trim()
-        val text = original.lowercase()
 
-        if (text.isBlank()) return null
+        if (original.isBlank()) return null
 
-        // Evitar atribuir a USER preferencias de otras personas.
+        val text = normalize(original)
 
-        if (thirdPartyPatterns.any { text.contains(it) }) {
+        // Evitar citas completas.
+        if (isQuoted(original)) return null
+
+        // Evitar atribuir preferencias de terceros.
+        if (containsAny(text, thirdPartyPatterns)) {
             return null
         }
 
-        // Evitar interpretar citas como afirmaciones personales.
-
-        val containsQuotes =
-            text.contains("\"") ||
-            text.contains("“") ||
-            text.contains("”") ||
-            text.contains("‘") ||
-            text.contains("’")
-
-        if (containsQuotes) return null
-
-        // Evitar interpretar situaciones imaginarias como hechos.
-
-        if (hypotheticalPatterns.any { text.contains(it) }) {
+        // Evitar situaciones hipotéticas.
+        if (containsAny(text, hypotheticalPatterns)) {
             return null
         }
 
-        // Clasificar la señal.
+        // Evitar interpretar preguntas como preferencias afirmadas.
+        if (
+            original.contains("?") &&
+            containsAny(text, preferenceQuestionPatterns)
+        ) {
+            return null
+        }
 
+        // Detectar incertidumbre.
+        val uncertain =
+            containsAny(text, uncertaintyPatterns)
+
+        // Clasificar dando prioridad a cambios y rechazos.
         val signal = when {
-            changePatterns.any { text.contains(it) } ->
+
+            containsAny(text, changePatterns) ->
                 ConversationSignal.CHANGE
 
-            dislikePatterns.any { text.contains(it) } ->
+            containsAny(text, dislikePatterns) ->
                 ConversationSignal.DISLIKE
 
-            preferencePatterns.any { text.contains(it) } ->
+            containsAny(text, interestPatterns) ->
+                ConversationSignal.INTEREST
+
+            containsAny(text, preferencePatterns) ->
                 ConversationSignal.PREFERENCE
 
-            interestPatterns.any { text.contains(it) } ->
-                ConversationSignal.INTEREST
+            // Los gustos expresados solamente en pasado
+            // no se consideran preferencias actuales.
+            containsAny(text, pastPatterns) ->
+                return null
 
             else ->
                 ConversationSignal.NONE
@@ -171,18 +257,13 @@ object CapriConversationAnalysis {
             return null
         }
 
-        // Detectar incertidumbre.
-
-        val uncertain =
-            uncertaintyPatterns.any { text.contains(it) }
-
         val confidence = if (uncertain) {
             25
         } else {
             when (signal) {
                 ConversationSignal.CHANGE -> 80
-                ConversationSignal.PREFERENCE -> 70
                 ConversationSignal.DISLIKE -> 70
+                ConversationSignal.PREFERENCE -> 70
                 ConversationSignal.INTEREST -> 60
                 else -> 0
             }
