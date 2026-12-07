@@ -2,13 +2,14 @@
 package com.capri.assistant.learning
 
 /**
- * CAPRI LEARNING 2.0
+ * CAPRI LEARNING 2.1
  *
  * Gestiona aprendizajes temporales y sus evidencias.
- * Mantiene separados los aprendizajes del usuario y de CAPRI.
  *
- * Los datos siguen siendo temporales y se pierden
- * cuando el proceso de la aplicación termina.
+ * Mantiene separados los aprendizajes del usuario
+ * y los aprendizajes propios de CAPRI.
+ *
+ * No implementa memoria permanente.
  */
 
 enum class LearningSubject {
@@ -36,16 +37,14 @@ object CapriLearning {
     private val entries =
         mutableListOf<CapriLearningEntry>()
 
-    // Evidencias independientes para cada aprendizaje.
-
     private val evidenceIds =
         mutableMapOf<Pair<String, LearningSubject>, MutableSet<String>>()
 
     /**
-     * Registra una evidencia nueva.
+     * Registra una nueva evidencia.
      *
-     * Un identificador de evidencia solo puede utilizarse
-     * una vez dentro del mismo aprendizaje.
+     * Los identificadores evitan duplicaciones,
+     * pero no garantizan que las evidencias sean independientes.
      */
 
     @Synchronized
@@ -72,9 +71,6 @@ object CapriLearning {
             it.id == id && it.subject == subject
         }
 
-        // Un aprendizaje rechazado no puede reactivarse
-        // acumulando nuevas evidencias.
-
         if (existing?.status == LearningStatus.REJECTED) {
             return null
         }
@@ -86,13 +82,9 @@ object CapriLearning {
                 mutableSetOf()
             }
 
-        // Evitar evidencias repetidas.
-
         if (!registeredEvidence.add(evidenceId)) {
             return null
         }
-
-        // Crear un aprendizaje nuevo.
 
         if (existing == null) {
 
@@ -108,20 +100,9 @@ object CapriLearning {
             return entry
         }
 
-        // Actualizar un aprendizaje existente.
-
         val updatedCount = existing.evidenceCount + 1
 
-        val updatedStatus = when {
-            updatedCount >= 5 ->
-                LearningStatus.ESTABLISHED
-
-            updatedCount >= 3 ->
-                LearningStatus.DEVELOPING
-
-            else ->
-                LearningStatus.HYPOTHESIS
-        }
+        val updatedStatus = calculateStatus(updatedCount)
 
         val updated = existing.copy(
             evidenceCount = updatedCount,
@@ -137,6 +118,28 @@ object CapriLearning {
         return updated
     }
 
+    /**
+     * Calcula el nivel de respaldo.
+     *
+     * ESTABLISHED no significa verdad absoluta.
+     */
+
+    private fun calculateStatus(
+        evidenceCount: Int
+    ): LearningStatus {
+
+        return when {
+            evidenceCount >= 5 ->
+                LearningStatus.ESTABLISHED
+
+            evidenceCount >= 3 ->
+                LearningStatus.DEVELOPING
+
+            else ->
+                LearningStatus.HYPOTHESIS
+        }
+    }
+
     // CONSULTAS
 
     @Synchronized
@@ -149,15 +152,84 @@ object CapriLearning {
     ): List<CapriLearningEntry> =
         entries.filter { it.subject == subject }
 
-    // RECHAZO DE APRENDIZAJES
+    @Synchronized
+    fun getByStatus(
+        status: LearningStatus
+    ): List<CapriLearningEntry> =
+        entries.filter { it.status == status }
+
+    @Synchronized
+    fun getBySubjectAndStatus(
+        subject: LearningSubject,
+        status: LearningStatus
+    ): List<CapriLearningEntry> =
+        entries.filter {
+            it.subject == subject &&
+            it.status == status
+        }
+
+    @Synchronized
+    fun getEvidenceCount(
+        id: String,
+        subject: LearningSubject
+    ): Int {
+
+        return evidenceIds[id to subject]?.size ?: 0
+    }
+
+    // CORRECCIÓN
 
     /**
-     * Rechaza un aprendizaje cuando su identificador
-     * corresponde a una sola entrada.
+     * Permite corregir una observación.
      *
-     * Si hay varias entradas con el mismo ID,
-     * se debe especificar el sujeto.
+     * La corrección no elimina el aprendizaje anterior:
+     * actualiza su contenido y reinicia su nivel de respaldo.
      */
+
+    @Synchronized
+    fun correct(
+        id: String,
+        subject: LearningSubject,
+        correctedObservation: String,
+        containsPrivateData: Boolean = false,
+        authorized: Boolean = false
+    ): CapriLearningEntry? {
+
+        if (
+            id.isBlank() ||
+            correctedObservation.isBlank()
+        ) return null
+
+        if (containsPrivateData && !authorized) {
+            return null
+        }
+
+        val existing = entries.find {
+            it.id == id && it.subject == subject
+        } ?: return null
+
+        if (existing.status == LearningStatus.REJECTED) {
+            return null
+        }
+
+        val corrected = existing.copy(
+            observation = correctedObservation,
+            evidenceCount = 0,
+            status = LearningStatus.HYPOTHESIS
+        )
+
+        val index = entries.indexOf(existing)
+
+        if (index == -1) return null
+
+        entries[index] = corrected
+
+        evidenceIds.remove(id to subject)
+
+        return corrected
+    }
+
+    // RECHAZO
 
     @Synchronized
     fun reject(id: String): Boolean {
