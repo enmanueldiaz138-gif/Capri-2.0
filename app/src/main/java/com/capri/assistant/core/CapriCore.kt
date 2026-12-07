@@ -186,6 +186,7 @@ class CapriCore {
             observation = observation,
             containsPrivateData = containsPrivateData,
             authorized = authorized
+            userConfirmed = userConfirmed
         )
     }
 
