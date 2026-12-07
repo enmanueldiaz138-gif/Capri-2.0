@@ -4,17 +4,25 @@ package com.capri.assistant.conversation
 import com.capri.assistant.learning.CapriLearning
 import com.capri.assistant.learning.CapriLearningEntry
 import com.capri.assistant.learning.LearningSubject
+import com.capri.assistant.learning.LearningStatus
 
 /**
- * CAPRI CONVERSATIONAL INTELLIGENCE 2.0
+ * CAPRI CONVERSATIONAL INTELLIGENCE 2.1
  *
- * Coordina comprensión conversacional y aprendizaje.
- * No convierte automáticamente cada mensaje en aprendizaje.
+ * Coordina análisis conversacional y aprendizaje controlado.
+ *
+ * Analizar un mensaje NO significa aprenderlo.
+ * El registro requiere una llamada explícita.
  */
 
 object CapriConversationalIntelligence {
 
+    private const val MIN_CONFIDENCE = 60
+    private const val MAX_CONFIDENCE = 100
+
+    // --------------------------------------------------
     // COMPRENSIÓN
+    // --------------------------------------------------
 
     fun analyzeMessage(
         message: String
@@ -22,8 +30,53 @@ object CapriConversationalIntelligence {
         return CapriConversationAnalysis.analyze(message)
     }
 
-    // APRENDIZAJE CONTROLADO
+    // --------------------------------------------------
+    // VALIDACIÓN
+    // --------------------------------------------------
 
+    /**
+     * Comprueba si una observación puede proponerse
+     * para el registro de aprendizaje.
+     *
+     * Esto no registra ningún aprendizaje.
+     */
+    fun canRegisterObservation(
+        observation: ConversationObservation
+    ): Boolean {
+
+        if (observation.subject != "USER") {
+            return false
+        }
+
+        if (observation.signal == ConversationSignal.NONE) {
+            return false
+        }
+
+        if (observation.context != ConversationContext.DIRECT) {
+            return false
+        }
+
+        if (observation.confidence !in MIN_CONFIDENCE..MAX_CONFIDENCE) {
+            return false
+        }
+
+        if (observation.evidence.isBlank()) {
+            return false
+        }
+
+        return true
+    }
+
+    // --------------------------------------------------
+    // APRENDIZAJE CONTROLADO
+    // --------------------------------------------------
+
+    /**
+     * Registra una observación únicamente cuando
+     * se solicita explícitamente.
+     *
+     * Los datos privados requieren autorización.
+     */
     fun registerConfirmedObservation(
         id: String,
         evidenceId: String,
@@ -32,21 +85,15 @@ object CapriConversationalIntelligence {
         authorized: Boolean = false
     ): CapriLearningEntry? {
 
-        // Rechazar observaciones inciertas.
-
-        if (observation.context != ConversationContext.DIRECT) {
+        if (id.isBlank() || evidenceId.isBlank()) {
             return null
         }
 
-        // Exigir un nivel mínimo de confianza.
-
-        if (observation.confidence < 60) {
+        if (!canRegisterObservation(observation)) {
             return null
         }
 
-        // No registrar señales vacías.
-
-        if (observation.signal == ConversationSignal.NONE) {
+        if (containsPrivateData && !authorized) {
             return null
         }
 
@@ -60,7 +107,9 @@ object CapriConversationalIntelligence {
         )
     }
 
+    // --------------------------------------------------
     // CONSULTA DE APRENDIZAJES
+    // --------------------------------------------------
 
     fun getAllLearnings(): List<CapriLearningEntry> =
         CapriLearning.getAll()
@@ -71,12 +120,57 @@ object CapriConversationalIntelligence {
     fun getCapriLearnings(): List<CapriLearningEntry> =
         CapriLearning.getBySubject(LearningSubject.CAPRI)
 
-    // CORRECCIÓN
+    fun getLearningsByStatus(
+        status: LearningStatus
+    ): List<CapriLearningEntry> =
+        CapriLearning.getByStatus(status)
+
+    fun getLearningsBySubjectAndStatus(
+        subject: LearningSubject,
+        status: LearningStatus
+    ): List<CapriLearningEntry> =
+        CapriLearning.getBySubjectAndStatus(subject, status)
+
+    // --------------------------------------------------
+    // CORRECCIÓN Y RECHAZO
+    // --------------------------------------------------
+
+    fun correctUserLearning(
+        id: String,
+        correctedObservation: String,
+        containsPrivateData: Boolean = false,
+        authorized: Boolean = false
+    ): CapriLearningEntry? {
+
+        if (id.isBlank() || correctedObservation.isBlank()) {
+            return null
+        }
+
+        if (containsPrivateData && !authorized) {
+            return null
+        }
+
+        return CapriLearning.correct(
+            id = id,
+            subject = LearningSubject.USER,
+            correctedObservation = correctedObservation,
+            containsPrivateData = containsPrivateData,
+            authorized = authorized
+        )
+    }
 
     fun rejectLearning(id: String): Boolean =
         CapriLearning.reject(id)
 
+    fun rejectLearning(
+        id: String,
+        subject: LearningSubject
+    ): Boolean =
+        CapriLearning.reject(id, subject)
+
+    // --------------------------------------------------
     // ESTADO
+    // --------------------------------------------------
 
     fun getLearningCount(): Int =
         CapriLearning.getAll().size
