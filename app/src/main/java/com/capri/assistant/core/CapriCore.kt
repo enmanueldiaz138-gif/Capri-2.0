@@ -11,6 +11,7 @@ import com.capri.assistant.expression.CapriExpression
 import com.capri.assistant.expression.CapriExpressionState
 import com.capri.assistant.interests.CapriInterests
 import com.capri.assistant.interests.CapriInterest
+import com.capri.assistant.interests.InterestSource
 import com.capri.assistant.initiative.CapriInitiative
 import com.capri.assistant.initiative.CapriProposal
 import com.capri.assistant.activity.CapriActivity
@@ -22,6 +23,7 @@ import com.capri.assistant.experience.ExperienceType
 import com.capri.assistant.learning.CapriLearning
 import com.capri.assistant.learning.CapriLearningEntry
 import com.capri.assistant.learning.LearningSubject
+import com.capri.assistant.learning.LearningStatus
 import com.capri.assistant.conversation.CapriConversationalIntelligence
 import com.capri.assistant.conversation.ConversationObservation
 import com.capri.assistant.context.CapriContextManager
@@ -29,11 +31,17 @@ import com.capri.assistant.context.CapriContextEntry
 import com.capri.assistant.context.ContextType
 
 /**
- * CAPRI CORE 2.0
+ * CAPRI CORE 2.1
  *
- * Núcleo coordinador.
- * Conecta los módulos existentes sin asumir
- * capacidades que todavía no están implementadas.
+ * Núcleo coordinador de los módulos de CAPRI.
+ *
+ * Centraliza el acceso a identidad, personalidad,
+ * razonamiento, contexto, intereses, aprendizaje,
+ * experiencias, iniciativa y actividades.
+ *
+ * No ejecuta tareas de fondo por sí mismo.
+ * No aprende ni guarda experiencias automáticamente.
+ * No sustituye la autorización del usuario.
  */
 
 enum class CapriTaskType {
@@ -52,14 +60,10 @@ data class CapriTaskRequest(
 data class CapriCoreDecision(
     val handleIncomingTask: Boolean,
     val pauseBackgroundTask: Boolean,
-    val explanation: String
+    val explanation: String,
+    val pauseApplied: Boolean = false
 )
 
-/**
- * Resultado del análisis de un mensaje.
- *
- * El análisis no implica aprendizaje automático.
- */
 data class CapriConversationResult(
     val messageId: String,
     val reasoning: CapriAnalysis,
@@ -117,13 +121,15 @@ class CapriCore {
         CapriConversationalIntelligence.analyzeMessage(message)
 
     /**
-     * Flujo central de recepción de mensajes:
+     * Recibe y analiza un mensaje.
+     *
      * 1. Analiza la intención.
-     * 2. Analiza posibles observaciones.
+     * 2. Busca posibles observaciones.
      * 3. Registra el mensaje en el contexto temporal.
      *
-     * No registra aprendizajes automáticamente.
+     * No genera aprendizajes ni experiencias automáticamente.
      */
+
     fun processIncomingMessage(
         message: String,
         messageId: String = UUID.randomUUID().toString(),
@@ -155,23 +161,33 @@ class CapriCore {
     }
 
     /**
-     * Aprendizaje conversacional confirmado.
-     * Conserva las restricciones del módulo de inteligencia.
+     * Registra una observación conversacional únicamente
+     * cuando existe confirmación explícita del usuario.
+     *
+     * La confianza del análisis no equivale a confirmación.
      */
+
     fun registerConfirmedObservation(
         id: String,
         evidenceId: String,
         observation: ConversationObservation,
+        userConfirmed: Boolean = false,
         containsPrivateData: Boolean = false,
         authorized: Boolean = false
-    ): CapriLearningEntry? =
-        CapriConversationalIntelligence.registerConfirmedObservation(
+    ): CapriLearningEntry? {
+
+        if (!userConfirmed) {
+            return null
+        }
+
+        return CapriConversationalIntelligence.registerConfirmedObservation(
             id = id,
             evidenceId = evidenceId,
             observation = observation,
             containsPrivateData = containsPrivateData,
             authorized = authorized
         )
+    }
 
     fun getConversationalLearnings(): List<CapriLearningEntry> =
         CapriConversationalIntelligence.getAllLearnings()
@@ -216,6 +232,17 @@ class CapriCore {
     ): List<CapriContextEntry> =
         CapriContextManager.getByType(type)
 
+    fun getImportantContext(
+        minimumImportance: Int = 7
+    ): List<CapriContextEntry> =
+        CapriContextManager.getImportant(minimumImportance)
+
+    fun getContextCount(): Int =
+        CapriContextManager.getEntryCount()
+
+    fun getMaximumContextEntries(): Int =
+        CapriContextManager.getMaximumEntries()
+
     fun clearSessionContext() {
         CapriContextManager.clear()
     }
@@ -234,6 +261,40 @@ class CapriCore {
 
     fun getInitialInterests(): List<CapriInterest> =
         CapriInterests.getInitialInterests()
+
+    fun getAllInterests(): List<CapriInterest> =
+        CapriInterests.getAllInterests()
+
+    fun getActiveInterests(): List<CapriInterest> =
+        CapriInterests.getActiveInterests()
+
+    fun getInterest(name: String): CapriInterest? =
+        CapriInterests.getInterest(name)
+
+    fun registerInterestEvidence(
+        name: String,
+        description: String,
+        evidenceId: String,
+        source: InterestSource
+    ): CapriInterest? =
+        CapriInterests.registerEvidence(
+            name,
+            description,
+            evidenceId,
+            source
+        )
+
+    fun retireInterest(name: String): Boolean =
+        CapriInterests.retireInterest(name)
+
+    fun restoreInterest(name: String): Boolean =
+        CapriInterests.restoreInterest(name)
+
+    fun getInterestCount(): Int =
+        CapriInterests.getInterestCount()
+
+    fun getActiveInterestCount(): Int =
+        CapriInterests.getActiveInterestCount()
 
     // INICIATIVA
 
@@ -256,6 +317,27 @@ class CapriCore {
             proposal,
             userIsBusy
         )
+
+    fun getProposals(): List<CapriProposal> =
+        CapriInitiative.getAllProposals()
+
+    fun getPendingProposals(): List<CapriProposal> =
+        CapriInitiative.getPendingProposals()
+
+    fun getProposal(id: String): CapriProposal? =
+        CapriInitiative.getProposal(id)
+
+    fun acceptProposal(id: String) =
+        CapriInitiative.acceptProposal(id)
+
+    fun rejectProposal(id: String) =
+        CapriInitiative.rejectProposal(id)
+
+    fun removeProposal(id: String): Boolean =
+        CapriInitiative.removeProposal(id)
+
+    fun getProposalCount(): Int =
+        CapriInitiative.getProposalCount()
 
     // ACTIVIDADES
 
@@ -281,6 +363,39 @@ class CapriCore {
             newStatus
         )
 
+    fun startActivityTask(id: String) =
+        CapriActivity.startTask(id)
+
+    fun pauseActivityTask(id: String) =
+        CapriActivity.pauseTask(id)
+
+    fun completeActivityTask(id: String) =
+        CapriActivity.completeTask(id)
+
+    fun failActivityTask(id: String) =
+        CapriActivity.failTask(id)
+
+    fun getActivityTask(id: String): CapriActivityTask? =
+        CapriActivity.getTask(id)
+
+    fun getAllActivityTasks(): List<CapriActivityTask> =
+        CapriActivity.getAllTasks()
+
+    fun getPendingActivityTasks(): List<CapriActivityTask> =
+        CapriActivity.getPendingTasks()
+
+    fun getRunningActivityTasks(): List<CapriActivityTask> =
+        CapriActivity.getRunningTasks()
+
+    fun getPausedActivityTasks(): List<CapriActivityTask> =
+        CapriActivity.getPausedTasks()
+
+    fun isActivityBusy(): Boolean =
+        CapriActivity.isBusy()
+
+    fun getActivityTaskCount(): Int =
+        CapriActivity.getTaskCount()
+
     fun getAvailableTaskStatuses(): List<CapriTaskStatus> =
         CapriTaskStatus.values().toList()
 
@@ -304,15 +419,35 @@ class CapriCore {
     fun getExperiences(): List<CapriExperienceEntry> =
         CapriExperience.getAll()
 
+    fun getExperience(id: String): CapriExperienceEntry? =
+        CapriExperience.getById(id)
+
     fun getExperiencesByType(
         type: ExperienceType
     ): List<CapriExperienceEntry> =
         CapriExperience.getByType(type)
 
+    fun getRecentExperiences(
+        limit: Int = 10
+    ): List<CapriExperienceEntry> =
+        CapriExperience.getRecent(limit)
+
     fun getImportantExperiences(
         minimumImportance: Int = 7
     ): List<CapriExperienceEntry> =
         CapriExperience.getImportant(minimumImportance)
+
+    fun getUnconfirmedExperiences(): List<CapriExperienceEntry> =
+        CapriExperience.getUnconfirmed()
+
+    fun confirmExperience(id: String) =
+        CapriExperience.confirm(id)
+
+    fun removeExperience(id: String): Boolean =
+        CapriExperience.remove(id)
+
+    fun getExperienceCount(): Int =
+        CapriExperience.getExperienceCount()
 
     // APRENDIZAJE DIRECTO CONTROLADO
 
@@ -341,8 +476,43 @@ class CapriCore {
     ): List<CapriLearningEntry> =
         CapriLearning.getBySubject(subject)
 
+    fun getLearningsByStatus(
+        status: LearningStatus
+    ): List<CapriLearningEntry> =
+        CapriLearning.getByStatus(status)
+
+    fun getLearningsBySubjectAndStatus(
+        subject: LearningSubject,
+        status: LearningStatus
+    ): List<CapriLearningEntry> =
+        CapriLearning.getBySubjectAndStatus(subject, status)
+
+    fun correctLearning(
+        id: String,
+        subject: LearningSubject,
+        correctedObservation: String,
+        containsPrivateData: Boolean = false,
+        authorized: Boolean = false
+    ): CapriLearningEntry? =
+        CapriLearning.correct(
+            id,
+            subject,
+            correctedObservation,
+            containsPrivateData,
+            authorized
+        )
+
     fun rejectLearning(id: String): Boolean =
         CapriLearning.reject(id)
+
+    fun rejectLearning(
+        id: String,
+        subject: LearningSubject
+    ): Boolean =
+        CapriLearning.reject(id, subject)
+
+    fun getLearningCount(): Int =
+        CapriLearning.getAll().size
 
     // COORDINACIÓN DE TAREAS
 
@@ -361,6 +531,13 @@ class CapriCore {
 
         return basePriority + importance
     }
+
+    /**
+     * Evalúa prioridades.
+     *
+     * Es una decisión informativa:
+     * no cambia el estado de ninguna actividad.
+     */
 
     fun coordinate(
         incoming: CapriTaskRequest,
@@ -385,20 +562,69 @@ class CapriCore {
 
         val explanation = when {
             shouldPause ->
-                "La tarea entrante tiene mayor prioridad. Se solicita pausar la tarea secundaria."
+                "La tarea entrante tiene mayor prioridad. Se recomienda pausar la tarea secundaria."
 
             incomingPriority > backgroundPriority &&
                 !background.canPause ->
-                "La tarea secundaria no puede pausarse automáticamente."
+                "La tarea secundaria no puede pausarse."
 
             else ->
                 "Las prioridades permiten que la tarea secundaria continúe."
         }
 
         return CapriCoreDecision(
-            true,
-            shouldPause,
-            explanation
+            handleIncomingTask = true,
+            pauseBackgroundTask = shouldPause,
+            explanation = explanation
+        )
+    }
+
+    /**
+     * Evalúa y solicita la pausa de una actividad existente.
+     *
+     * Comprueba después si la actividad realmente quedó pausada.
+     * No ejecuta ni cancela el trabajo externo de esa actividad.
+     */
+
+    fun coordinateAndApply(
+        incoming: CapriTaskRequest,
+        background: CapriTaskRequest?,
+        backgroundTaskId: String
+    ): CapriCoreDecision {
+
+        val decision = coordinate(incoming, background)
+
+        if (!decision.pauseBackgroundTask) {
+            return decision
+        }
+
+        if (backgroundTaskId.isBlank()) {
+            return decision.copy(
+                explanation = "No se proporcionó un identificador válido para la tarea secundaria."
+            )
+        }
+
+        val existingTask = CapriActivity.getTask(backgroundTaskId)
+
+        if (existingTask == null) {
+            return decision.copy(
+                explanation = "La tarea que se quería pausar no existe."
+            )
+        }
+
+        CapriActivity.pauseTask(backgroundTaskId)
+
+        val paused =
+            CapriActivity.getTask(backgroundTaskId)?.status ==
+                CapriTaskStatus.PAUSED
+
+        return decision.copy(
+            pauseApplied = paused,
+            explanation = if (paused) {
+                "La prioridad entrante es mayor y la tarea secundaria quedó pausada."
+            } else {
+                "Se solicitó la pausa, pero la actividad no confirmó el estado pausado."
+            }
         )
     }
 }
