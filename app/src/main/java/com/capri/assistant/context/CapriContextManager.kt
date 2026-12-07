@@ -1,10 +1,13 @@
+
 package com.capri.assistant.context
 
 /**
- * CAPRI CONTEXT MANAGER 2.0
+ * CAPRI CONTEXT MANAGER 2.1
  *
- * Organiza el contexto temporal de las conversaciones.
+ * Administra el contexto temporal de CAPRI.
  * No implementa memoria permanente.
+ *
+ * Mantiene un límite para controlar el consumo de RAM.
  */
 
 enum class ContextType {
@@ -24,6 +27,8 @@ data class CapriContextEntry(
 )
 
 object CapriContextManager {
+
+    private const val MAX_ENTRIES = 40
 
     private val entries =
         mutableListOf<CapriContextEntry>()
@@ -52,6 +57,12 @@ object CapriContextManager {
         )
 
         entries.add(entry)
+
+        // Mantener un límite de memoria.
+        if (entries.size > MAX_ENTRIES) {
+            entries.removeAt(0)
+        }
+
         return entry
     }
 
@@ -65,11 +76,34 @@ object CapriContextManager {
     ): List<CapriContextEntry> =
         entries.filter { it.type == type }
 
+    /**
+     * Devuelve las entradas más recientes
+     * en orden cronológico.
+     */
     @Synchronized
     fun getRecent(
         limit: Int = 10
     ): List<CapriContextEntry> =
         entries.takeLast(limit.coerceAtLeast(0))
+
+    /**
+     * Consulta entradas consideradas importantes.
+     */
+    @Synchronized
+    fun getImportant(
+        minimumImportance: Int = 7
+    ): List<CapriContextEntry> =
+        entries.filter {
+            it.importance >= minimumImportance.coerceIn(1, 10)
+        }
+
+    @Synchronized
+    fun getEntryCount(): Int =
+        entries.size
+
+    @Synchronized
+    fun getMaximumEntries(): Int =
+        MAX_ENTRIES
 
     @Synchronized
     fun clear() {
