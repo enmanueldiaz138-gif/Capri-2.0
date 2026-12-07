@@ -20,6 +20,8 @@ import com.capri.assistant.experience.ExperienceType
 import com.capri.assistant.learning.CapriLearning
 import com.capri.assistant.learning.CapriLearningEntry
 import com.capri.assistant.learning.LearningSubject
+import com.capri.assistant.conversation.CapriConversationAnalysis
+import com.capri.assistant.conversation.ConversationObservation
 
 /**
  * CAPRI CORE
@@ -82,6 +84,13 @@ class CapriCore {
 
     fun analyzeMessage(message: String): CapriAnalysis =
         CapriReasoning.analyze(message)
+
+    // ANÁLISIS DE CONVERSACIÓN
+
+    fun analyzeConversationMessage(
+        message: String
+    ): ConversationObservation? =
+        CapriConversationAnalysis.analyze(message)
 
     // EXPRESIONES
 
