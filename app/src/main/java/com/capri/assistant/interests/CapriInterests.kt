@@ -2,15 +2,15 @@
 package com.capri.assistant.interests
 
 /**
- * CAPRI INTERESTS
- * Gestiona los intereses y preferencias de Capri.
+ * CAPRI INTERESTS 2.1
+ *
+ * Gestiona los intereses propios de CAPRI.
+ *
+ * Los intereses del usuario y los de CAPRI
+ * permanecen separados.
+ *
+ * Los cambios son temporales.
  */
-
-data class CapriInterest(
-    val name: String,
-    val description: String,
-    val source: InterestSource
-)
 
 enum class InterestSource {
     INITIAL,
@@ -18,7 +18,26 @@ enum class InterestSource {
     AUTHORIZED_DISCOVERY
 }
 
+enum class InterestStatus {
+    ACTIVE,
+    EXPLORING,
+    DEVELOPING,
+    ESTABLISHED,
+    INACTIVE
+}
+
+data class CapriInterest(
+    val name: String,
+    val description: String,
+    val source: InterestSource,
+    val evidenceCount: Int = 0,
+    val status: InterestStatus = InterestStatus.ACTIVE
+)
+
 object CapriInterests {
+
+    private const val DEVELOPING_THRESHOLD = 3
+    private const val ESTABLISHED_THRESHOLD = 5
 
     private val initialInterests = listOf(
         CapriInterest(
@@ -58,7 +77,235 @@ object CapriInterests {
         )
     )
 
-    fun getInitialInterests(): List<CapriInterest> {
-        return initialInterests.toList()
+    private val interests =
+        initialInterests.toMutableList()
+
+    /**
+     * Evidencias utilizadas para evitar duplicaciones.
+     */
+    private val evidenceIds =
+        mutableMapOf<String, MutableSet<String>>()
+
+    // CONSULTAS
+
+    @Synchronized
+    fun getInitialInterests(): List<CapriInterest> =
+        initialInterests.toList()
+
+    @Synchronized
+    fun getAllInterests(): List<CapriInterest> =
+        interests.toList()
+
+    @Synchronized
+    fun getActiveInterests(): List<CapriInterest> =
+        interests.filter {
+            it.status != InterestStatus.INACTIVE
+        }
+
+    @Synchronized
+    fun getInterest(name: String): CapriInterest? =
+        interests.find {
+            it.name.equals(name.trim(), ignoreCase = true)
+        }
+
+    @Synchronized
+    fun getInterestsBySource(
+        source: InterestSource
+    ): List<CapriInterest> =
+        interests.filter {
+            it.source == source
+        }
+
+    @Synchronized
+    fun getInterestsByStatus(
+        status: InterestStatus
+    ): List<CapriInterest> =
+        interests.filter {
+            it.status == status
+        }
+
+    // DESARROLLO DE INTERESES
+
+    /**
+     * Registra una evidencia sobre un interés.
+     *
+     * Una conversación aislada no consolida
+     * automáticamente un interés.
+     *
+     * Los identificadores diferentes evitan
+     * duplicaciones, pero no garantizan que
+     * las evidencias sean independientes o fiables.
+     */
+
+    @Synchronized
+    fun registerEvidence(
+        name: String,
+        description: String,
+        evidenceId: String,
+        source: InterestSource
+    ): CapriInterest? {
+
+        if (
+            name.isBlank() ||
+            description.isBlank() ||
+            evidenceId.isBlank()
+        ) return null
+
+        if (
+            source != InterestSource.CONVERSATION &&
+            source != InterestSource.AUTHORIZED_DISCOVERY
+        ) return null
+
+        val normalizedName = name.trim().lowercase()
+
+        val registeredEvidence =
+            evidenceIds.getOrPut(normalizedName) {
+                mutableSetOf()
+            }
+
+        if (!registeredEvidence.add(evidenceId)) {
+            return null
+        }
+
+        val existing = interests.find {
+            it.name.equals(name.trim(), ignoreCase = true)
+        }
+
+        // Crear un interés nuevo en exploración.
+
+        if (existing == null) {
+
+            val newInterest = CapriInterest(
+                name = name.trim(),
+                description = description.trim(),
+                source = source,
+                evidenceCount = 1,
+                status = InterestStatus.EXPLORING
+            )
+
+            interests.add(newInterest)
+
+            return newInterest
+        }
+
+        // Un interés abandonado no se reactiva
+        // automáticamente por recibir evidencias.
+
+        if (existing.status == InterestStatus.INACTIVE) {
+            return null
+        }
+
+        val updatedCount = existing.evidenceCount + 1
+
+        val updatedStatus = calculateStatus(updatedCount)
+
+        val updated = existing.copy(
+            evidenceCount = updatedCount,
+            status = updatedStatus
+        )
+
+        val index = interests.indexOf(existing)
+
+        if (index == -1) return null
+
+        interests[index] = updated
+
+        return updated
+    }
+
+    private fun calculateStatus(
+        evidenceCount: Int
+    ): InterestStatus {
+
+        return when {
+            evidenceCount >= ESTABLISHED_THRESHOLD ->
+                InterestStatus.ESTABLISHED
+
+            evidenceCount >= DEVELOPING_THRESHOLD ->
+                InterestStatus.DEVELOPING
+
+            else ->
+                InterestStatus.EXPLORING
+        }
+    }
+
+    // ABANDONO DE INTERESES
+
+    @Synchronized
+    fun retireInterest(name: String): Boolean {
+
+        val index = interests.indexOfFirst {
+            it.name.equals(name.trim(), ignoreCase = true)
+        }
+
+        if (index == -1) return false
+
+        val existing = interests[index]
+
+        if (existing.status == InterestStatus.INACTIVE) {
+            return false
+        }
+
+        interests[index] = existing.copy(
+            status = InterestStatus.INACTIVE
+        )
+
+        return true
+    }
+
+    // RECUPERACIÓN DE INTERESES
+
+    @Synchronized
+    fun restoreInterest(name: String): Boolean {
+
+        val index = interests.indexOfFirst {
+            it.name.equals(name.trim(), ignoreCase = true)
+        }
+
+        if (index == -1) return false
+
+        val existing = interests[index]
+
+        if (existing.status != InterestStatus.INACTIVE) {
+            return false
+        }
+
+        interests[index] = existing.copy(
+            status = calculateStatus(existing.evidenceCount)
+        )
+
+        return true
+    }
+
+    // EVIDENCIAS
+
+    @Synchronized
+    fun getEvidenceCount(name: String): Int =
+        evidenceIds[name.trim().lowercase()]?.size ?: 0
+
+    // ESTADÍSTICAS
+
+    @Synchronized
+    fun getInterestCount(): Int =
+        interests.size
+
+    @Synchronized
+    fun getActiveInterestCount(): Int =
+        interests.count {
+            it.status != InterestStatus.INACTIVE
+        }
+
+    // LIMPIEZA
+
+    @Synchronized
+    fun clearDevelopedInterests() {
+
+        interests.removeAll {
+            it.source != InterestSource.INITIAL
+        }
+
+        evidenceIds.clear()
+
+        // Los intereses iniciales se conservan.
     }
 }
