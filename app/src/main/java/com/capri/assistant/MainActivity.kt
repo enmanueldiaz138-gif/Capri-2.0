@@ -46,6 +46,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import com.capri.assistant.core.CapriCore
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -168,7 +169,10 @@ private fun CapriChat() {
     var isSpeaking by remember {
         mutableStateOf(false)
     }
-
+    
+val capriCore = remember {
+    CapriCore()
+}
     var lines by rememberSaveable(stateSaver = chatLinesSaver) {
         mutableStateOf(listOf(ChatLine(false, WelcomeText)))
     }
@@ -218,7 +222,9 @@ private fun CapriChat() {
 
         draft = ""
 
-        val localResponse = CapriPersonality.respond(message)
+val coreResult = capriCore.processIncomingMessage(message)
+
+val localResponse = CapriPersonality.respond(message)
 
         // Guardamos una copia del contexto anterior
         // antes de agregar el mensaje actual.
