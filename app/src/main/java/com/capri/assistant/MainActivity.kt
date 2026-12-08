@@ -47,6 +47,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import com.capri.assistant.core.CapriCore
+import com.capri.assistant.expression.CapriExpressionState
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -97,6 +98,20 @@ private data class CapriApiResult(
     val reply: String,
     val successful: Boolean
 )
+
+/**
+ * La expresión visual la decide CAPRI CORE.
+ * CapriMood se conserva como tipo de presentación de la UI.
+ */
+private fun CapriExpressionState.toCapriMood(): CapriMood =
+    when (this) {
+        CapriExpressionState.NORMAL -> CapriMood.NORMAL
+        CapriExpressionState.HAPPY -> CapriMood.HAPPY
+        CapriExpressionState.THINKING -> CapriMood.THINKING
+        CapriExpressionState.CURIOUS -> CapriMood.CURIOUS
+        CapriExpressionState.SURPRISED -> CapriMood.SURPRISED
+        CapriExpressionState.ANGRY -> CapriMood.ANGRY
+    }
 
 private val chatLinesSaver = listSaver<List<ChatLine>, String>(
     save = { value ->
@@ -222,9 +237,14 @@ val capriCore = remember {
 
         draft = ""
 
-val coreResult = capriCore.processIncomingMessage(message)
-
-val localResponse = CapriPersonality.respond(message)
+        // CORE procesa el mensaje completo y decide la expresión.
+        // La respuesta de texto sigue generándose en el Worker.
+        val coreResult = capriCore.processIncomingMessage(message)
+        val coreMood = coreResult?.expression?.toCapriMood()
+            ?: CapriMood.THINKING
+        val coreContext = coreResult?.let {
+            capriCore.buildAssistantContext(it)
+        }.orEmpty()
 
         // Guardamos una copia del contexto anterior
         // antes de agregar el mensaje actual.
@@ -244,7 +264,8 @@ val localResponse = CapriPersonality.respond(message)
                 askCapri(
                     token = accessToken,
                     message = message,
-                    history = previousHistory
+                    history = previousHistory,
+                    coreContext = coreContext
                 )
             } catch (e: Exception) {
                 CapriApiResult(
@@ -267,7 +288,7 @@ val localResponse = CapriPersonality.respond(message)
                     ).takeLast(MaxHistoryMessages)
             }
 
-            currentMood = localResponse.mood
+            currentMood = coreMood
             isSpeaking = false
         }
     }
@@ -334,7 +355,8 @@ val localResponse = CapriPersonality.respond(message)
 private suspend fun askCapri(
     token: String,
     message: String,
-    history: List<ConversationMessage>
+    history: List<ConversationMessage>,
+    coreContext: String
 ): CapriApiResult = withContext(Dispatchers.IO) {
 
     val connection = URL(CapriWorkerUrl)
@@ -357,6 +379,16 @@ private suspend fun askCapri(
         )
 
         val historyArray = JSONArray()
+
+        // El mensaje de sistema conecta la identidad y los módulos de CORE
+        // con el modelo remoto sin guardar este contexto en el historial.
+        if (coreContext.isNotBlank()) {
+            historyArray.put(
+                JSONObject()
+                    .put("role", "system")
+                    .put("content", coreContext)
+            )
+        }
 
         history.takeLast(MaxHistoryMessages).forEach { item ->
             historyArray.put(
