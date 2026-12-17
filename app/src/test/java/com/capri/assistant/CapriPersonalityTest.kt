@@ -2,6 +2,7 @@
 package com.capri.assistant
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -61,5 +62,22 @@ class CapriPersonalityTest {
     fun emocionesDetectadas() {
         assertEquals(CapriMood.ANGRY, CapriPersonality.respond("estoy enojado").mood)
         assertEquals(CapriMood.SURPRISED, CapriPersonality.respond("sorpréndeme").mood)
+    }
+
+    @Test
+    fun empatiaAnteTristezaSinRespuestaGenerica() {
+        val respuesta = CapriPersonality.respond("estoy triste")
+
+        assertEquals(CapriMood.THINKING, respuesta.mood)
+        assertTrue(respuesta.text.contains("cuéntame"))
+        assertFalse(
+            respuesta.text.contains("todavía no tengo inteligencia conectada")
+        )
+    }
+
+    @Test
+    fun empatiaAnteCansancioYMiedo() {
+        assertEquals(CapriMood.THINKING, CapriPersonality.respond("estoy cansado").mood)
+        assertEquals(CapriMood.THINKING, CapriPersonality.respond("tengo miedo").mood)
     }
 }

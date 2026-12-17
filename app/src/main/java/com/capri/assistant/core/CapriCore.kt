@@ -3,6 +3,8 @@ package com.capri.assistant.core
 
 import java.util.UUID
 
+import com.capri.assistant.CapriMood
+import com.capri.assistant.CapriPersonality as CapriVoice
 import com.capri.assistant.values.CapriValues
 import com.capri.assistant.personality.CapriPersonality
 import com.capri.assistant.reasoning.CapriReasoning
@@ -70,6 +72,24 @@ data class CapriConversationResult(
     val observation: ConversationObservation?,
     val contextEntry: CapriContextEntry?,
     val expression: CapriExpressionState
+)
+
+/**
+ * UNA SOLA RESPUESTA por turno de conversación.
+ *
+ * Contiene la voz de la personalidad (texto + estado de ánimo)
+ * y la expresión visual ya reconciliada por el núcleo, de modo
+ * que nunca existen dos respuestas independientes que puedan
+ * contradecirse.
+ */
+data class CapriTurn(
+    val messageId: String,
+    val replyText: String,
+    val mood: CapriMood,
+    val expression: CapriExpressionState,
+    val reasoning: CapriAnalysis,
+    val observation: ConversationObservation?,
+    val contextEntry: CapriContextEntry?
 )
 
 class CapriCore {
@@ -217,6 +237,88 @@ class CapriCore {
             else ->
                 CapriExpressionState.NORMAL
         }
+    }
+
+    /**
+     * FLUJO ÚNICO DE RESPUESTA.
+     *
+     * Procesa un mensaje de extremo a extremo:
+     * 1. El núcleo analiza (razonamiento, observación, contexto)
+     *    y propone la expresión visual.
+     * 2. La personalidad de CAPRI genera la respuesta con su voz.
+     * 3. El núcleo reconcilia la expresión final: el estado de
+     *    ánimo de la personalidad manda cuando es emocional; si es
+     *    NORMAL, decide el análisis.
+     *
+     * Devuelve UNA sola respuesta ([CapriTurn]): no existen dos
+     * generaciones independientes que puedan contradecirse.
+     * No aprende ni confirma nada automáticamente.
+     */
+    fun generateReply(
+        message: String,
+        messageId: String = UUID.randomUUID().toString()
+    ): CapriTurn? {
+
+        val result =
+            processIncomingMessage(message, messageId) ?: return null
+
+        // La voz de la personalidad (rasgos y estilo propios de CAPRI).
+        val reply = CapriVoice.respond(message)
+
+        // Expresión final reconciliada por el núcleo.
+        val finalExpression =
+            reconcileExpression(result.expression, reply.mood)
+
+        // La respuesta de CAPRI queda en el contexto temporal.
+        registerContext(
+            id = UUID.randomUUID().toString(),
+            content = reply.text,
+            type = ContextType.CAPRI_RESPONSE,
+            importance = 4
+        )
+
+        return CapriTurn(
+            messageId = result.messageId,
+            replyText = reply.text,
+            mood = reply.mood,
+            expression = finalExpression,
+            reasoning = result.reasoning,
+            observation = result.observation,
+            contextEntry = result.contextEntry
+        )
+    }
+
+    /**
+     * Único árbitro de la expresión visual.
+     *
+     * Un estado de ánimo emocional de la personalidad es la señal
+     * más fuerte de la reacción de CAPRI y prevalece sobre el
+     * análisis; con ánimo NORMAL decide el análisis. Así la burbuja
+     * y el avatar nunca se contradicen.
+     */
+    private fun reconcileExpression(
+        analysisExpression: CapriExpressionState,
+        mood: CapriMood
+    ): CapriExpressionState = when (mood) {
+
+        CapriMood.HAPPY ->
+            CapriExpressionState.HAPPY
+
+        CapriMood.ANGRY ->
+            CapriExpressionState.ANGRY
+
+        CapriMood.SURPRISED ->
+            CapriExpressionState.SURPRISED
+
+        CapriMood.THINKING ->
+            CapriExpressionState.THINKING
+
+        CapriMood.CURIOUS ->
+            CapriExpressionState.CURIOUS
+
+        // Sin emoción declarada: decide el análisis del núcleo.
+        CapriMood.NORMAL ->
+            analysisExpression
     }
 
     /**

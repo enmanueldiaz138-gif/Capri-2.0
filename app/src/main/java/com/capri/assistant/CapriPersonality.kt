@@ -105,6 +105,22 @@ object CapriPersonality {
                     CapriMood.SURPRISED
                 )
 
+            // Rasgo "Leal y confiable": la voz acompaña antes
+            // que caer en la respuesta genérica desconocida.
+            text.contains("estoy triste") ||
+            text.contains("me siento mal") ||
+            text.contains("estoy frustrado") ||
+            text.contains("estoy frustrada") ||
+            text.contains("me preocupa") ||
+            text.contains("tengo miedo") ||
+            text.contains("estoy cansado") ||
+            text.contains("estoy cansada") ->
+                CapriResponse(
+                    "Oye... cuéntame qué pasa. " +
+                        "No puedo abrazarte todavía, pero escucho bien.",
+                    CapriMood.THINKING
+                )
+
             text.contains("capri") ->
                 CapriResponse(
                     "¿Me llamabas? Estoy aquí.",
