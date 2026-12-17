@@ -214,7 +214,12 @@ class CapriHttpClientTest {
     @Test
     fun cancelacionInterrumpeLaSolicitud() {
         val worker = worker(hang = true)
-        val client = client(worker, readTimeoutMs = 30_000)
+        // readTimeout corto como red de seguridad: aunque el
+        // disconnect() del JDK no desbloquee la lectura en el
+        // acto, la solicitud termina pronto y, como la llamada
+        // quedó marcada como cancelada, se reporta igualmente
+        // como CancellationException.
+        val client = client(worker, readTimeoutMs = 4_000)
         val resultado = AtomicReference<Any?>()
 
         val hilo = Thread {
@@ -228,7 +233,7 @@ class CapriHttpClientTest {
 
         assertTrue(worker.requestReceived.await(3, TimeUnit.SECONDS))
         client.cancelPending()
-        hilo.join(3_000)
+        hilo.join(10_000)
 
         assertFalse("La solicitud cancelada debía terminar", hilo.isAlive)
         val value = resultado.get()

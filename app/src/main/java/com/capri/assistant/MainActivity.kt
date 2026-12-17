@@ -46,6 +46,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import com.capri.assistant.core.CapriIdentity
+import com.capri.assistant.ai.CapriEngine
+import com.capri.assistant.ai.CapriReplyOrigin
+import com.capri.assistant.ai.EXTERNAL_CONSENT_NOTICE
 import com.capri.assistant.expression.CapriExpressionState
 import java.util.UUID
 
@@ -134,6 +137,9 @@ private fun CapriScreen(viewModel: CapriChatViewModel) {
     val messages = viewModel.messages
     val expression = viewModel.expression.value
     val status = viewModel.status.value
+    val engine = viewModel.activeEngine.value
+    val waiting = viewModel.isWaiting.value
+    val consent = viewModel.externalConsent.value
     val input = remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
@@ -153,6 +159,16 @@ private fun CapriScreen(viewModel: CapriChatViewModel) {
             viewModel = viewModel,
             expression = expression,
             status = status
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        EngineConsentPanel(
+            engine = engine,
+            waiting = waiting,
+            consent = consent,
+            onGrant = { viewModel.grantExternalConsent() },
+            onRevoke = { viewModel.revokeExternalConsent() }
         )
 
         Spacer(Modifier.height(8.dp))
@@ -293,13 +309,131 @@ private fun CapriHeader(
     }
 }
 
+// MOTOR ACTIVO Y CONSENTIMIENTO EXTERNO
+
+@Composable
+private fun EngineConsentPanel(
+    engine: CapriEngine,
+    waiting: Boolean,
+    consent: Boolean,
+    onGrant: () -> Unit,
+    onRevoke: () -> Unit
+) {
+
+    val motorTexto = if (engine == CapriEngine.GROK) {
+        "MOTOR: GROK"
+    } else {
+        "MOTOR: LOCAL"
+    }
+    val motorColor = if (engine == CapriEngine.GROK) {
+        CapriCyan
+    } else {
+        Color(0xFF00E676)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(CapriSurface)
+            .border(1.dp, motorColor.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+            .padding(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = motorTexto,
+                color = motorColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (waiting) {
+                Text(
+                    text = "◈ EN ESPERA…",
+                    color = CapriDim,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        if (consent) {
+            OutlinedButton(
+                onClick = onRevoke,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("REVOCAR MOTOR EXTERNO", color = CapriMagenta, fontSize = 12.sp)
+            }
+        } else {
+            ExternalConsentFlow(onGrant = onGrant)
+        }
+    }
+}
+
+/**
+ * Flujo de consentimiento informado: el aviso previo completo se
+ * muestra ANTES de poder autorizar.
+ */
+@Composable
+private fun ExternalConsentFlow(onGrant: () -> Unit) {
+
+    val showNotice = remember { mutableStateOf(false) }
+
+    if (!showNotice.value) {
+        OutlinedButton(
+            onClick = { showNotice.value = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("AUTORIZAR MOTOR EXTERNO", color = CapriCyan, fontSize = 12.sp)
+        }
+    } else {
+        Text(
+            text = EXTERNAL_CONSENT_NOTICE,
+            color = CapriDim,
+            fontSize = 11.sp,
+            lineHeight = 15.sp
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = onGrant,
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CapriCyan,
+                    contentColor = Color(0xFF021018)
+                )
+            ) {
+                Text("CONFIRMAR", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+            OutlinedButton(
+                onClick = { showNotice.value = false },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("CANCELAR", color = CapriDim, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
 // BURBUJAS DE CHAT
 
 @Composable
 private fun ChatBubble(message: ChatMessage) {
 
     val isUser = message.author == ChatAuthor.USER
-    val accent = if (isUser) CapriMagenta else moodColor(message.mood)
+    val isExternal = message.origin == CapriReplyOrigin.AI_ENGINE
+    val accent = when {
+        isUser -> CapriMagenta
+        isExternal -> CapriCyan
+        else -> moodColor(message.mood)
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -319,7 +453,12 @@ private fun ChatBubble(message: ChatMessage) {
         ) {
             Text(
                 // Identidad oficial, no literales.
-                text = if (isUser) "TÚ" else CapriIdentity.NAME,
+                text = if (isUser) {
+                    "TÚ"
+                } else {
+                    val motor = if (isExternal) " · GROK" else " · LOCAL"
+                    CapriIdentity.NAME + motor
+                },
                 color = accent,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold

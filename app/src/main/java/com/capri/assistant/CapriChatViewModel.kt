@@ -8,8 +8,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import com.capri.assistant.ai.CapriAiClient
 import com.capri.assistant.ai.CapriAiConfig
+import com.capri.assistant.ai.CapriEngine
 import com.capri.assistant.ai.CapriHttpClient
 import com.capri.assistant.ai.CapriReplyOrigin
+import com.capri.assistant.ai.ConsentGatedClient
+import com.capri.assistant.ai.ExternalOutcome
 import com.capri.assistant.core.CapriCore
 import com.capri.assistant.core.CapriTurn
 import com.capri.assistant.expression.CapriExpressionState
@@ -91,9 +94,36 @@ class CapriChatViewModel(
     executor: Executor? = null
 ) : ViewModel() {
 
-    /** Cliente efectivo: el inyectado o el configurado (puede ser null). */
-    private val aiClient: CapriAiClient? =
+    /**
+     * Cliente externo sin envolver (null = conexión no
+     * configurada: por defecto, sin endpoint, no hay cliente).
+     */
+    private val rawClient: CapriAiClient? =
         aiClientOverride ?: buildConfiguredClient()
+
+    /**
+     * Consentimiento explícito del usuario para usar el motor
+     * externo. Por defecto DESACTIVADO. VOLÁTIL de sesión: no
+     * persiste entre reinicios de la aplicación (decisión
+     * documentada en [ConsentGatedClient] y en el aviso
+     * EXTERNAL_CONSENT_NOTICE).
+     */
+    val externalConsent = mutableStateOf(false)
+
+    /** Motor activo visible: LOCAL o GROK. */
+    val activeEngine = mutableStateOf(CapriEngine.LOCAL)
+
+    /** Solicitud de respuesta en curso (estados de espera). */
+    val isWaiting = mutableStateOf(false)
+
+    /**
+     * Cliente efectivo: SIEMPRE decorado con el consentimiento.
+     * Sin consentimiento explícito, ninguna solicitud sale del
+     * dispositivo y todo se genera con el motor local.
+     */
+    private val aiClient: CapriAiClient? = rawClient?.let { raw ->
+        ConsentGatedClient(delegate = raw) { externalConsent.value }
+    }
 
     val core = CapriCore(aiClient = aiClient)
 
@@ -155,6 +185,14 @@ class CapriChatViewModel(
         // anterior se cancela y su resultado nunca se publica.
         val myGeneration = supersedePending()
 
+        // Estados de conexión y espera (sin datos sensibles).
+        isWaiting.value = true
+        status.value = if (externalEngineReady()) {
+            "Conectando con el motor externo…"
+        } else {
+            "Generando respuesta…"
+        }
+
         val task = FutureTask<Void?>({
             val turn = try {
                 core.generateReply(trimmed)
@@ -168,6 +206,8 @@ class CapriChatViewModel(
             }
             if (turn != null) {
                 publishTurn(turn, myGeneration)
+            } else {
+                clearWaiting(myGeneration)
             }
             null
         }, null)
@@ -193,6 +233,8 @@ class CapriChatViewModel(
         runOnMain {
             if (myGeneration != generation.get()) return@runOnMain
 
+            isWaiting.value = false
+
             messages.add(
                 ChatMessage(
                     author = ChatAuthor.CAPRI,
@@ -204,8 +246,80 @@ class CapriChatViewModel(
             )
 
             expression.value = turn.expression
-            status.value =
-                "Intención detectada: ${turn.reasoning.intent.name}"
+            status.value = composeStatus(turn)
+        }
+    }
+
+    /**
+     * Texto de estado para la interfaz: identifica el motor que
+     * respondió y, si el motor externo falló, el motivo genérico.
+     * NUNCA contiene mensajes, historiales, tokens, secretos ni
+     * datos personales.
+     */
+    private fun composeStatus(turn: CapriTurn): String {
+        val base = "Intención detectada: ${turn.reasoning.intent.name}"
+        if (turn.origin == CapriReplyOrigin.AI_ENGINE) {
+            return "$base · Motor: GROK"
+        }
+        if (!externalEngineReady()) {
+            return base
+        }
+        val motivo = when (val outcome = (aiClient as? ConsentGatedClient)?.lastOutcome) {
+            ExternalOutcome.Timeout -> "sin respuesta a tiempo"
+            ExternalOutcome.NetworkError -> "error de conexión"
+            is ExternalOutcome.HttpError ->
+                "el servidor rechazó la petición (HTTP ${outcome.code})"
+            ExternalOutcome.InvalidResponse -> "respuesta no válida del motor"
+            ExternalOutcome.Blocked -> "sin autorización externa"
+            else -> "motor externo no disponible"
+        }
+        return "$base · Motor local · Motivo: $motivo"
+    }
+
+    /** Marca el fin de la espera si este turno sigue siendo el vigente. */
+    private fun clearWaiting(myGeneration: Long) {
+        runOnMain {
+            if (myGeneration == generation.get()) {
+                isWaiting.value = false
+            }
+        }
+    }
+
+    /**
+     * Autoriza el uso del motor externo. Debe llamarse SOLO
+     * después de mostrar [com.capri.assistant.ai.EXTERNAL_CONSENT_NOTICE]
+     * al usuario. Estado volátil de sesión.
+     */
+    fun grantExternalConsent() {
+        externalConsent.value = true
+        refreshEngine()
+        status.value = if (rawClient != null) {
+            "Motor externo autorizado. Motor activo: GROK."
+        } else {
+            "Motor externo autorizado (sin conexión configurada)."
+        }
+    }
+
+    /**
+     * Revoca el consentimiento externo: impide nuevas solicitudes
+     * al motor externo y cancela la que esté en vuelo (su
+     * resultado se descarta). La aplicación vuelve al motor local.
+     */
+    fun revokeExternalConsent() {
+        externalConsent.value = false
+        supersedePending()
+        refreshEngine()
+        status.value = "Motor externo revocado. Usando motor local."
+    }
+
+    private fun externalEngineReady(): Boolean =
+        rawClient != null && externalConsent.value
+
+    private fun refreshEngine() {
+        activeEngine.value = if (externalEngineReady()) {
+            CapriEngine.GROK
+        } else {
+            CapriEngine.LOCAL
         }
     }
 
@@ -223,13 +337,14 @@ class CapriChatViewModel(
         }
         previous?.cancel(true)
         cancelInFlightClient()
+        isWaiting.value = false
         return myGeneration
     }
 
     /** Cancela la petición HTTP en vuelo, si el cliente lo soporta. */
     private fun cancelInFlightClient() {
-        if (aiClient is CapriHttpClient) {
-            aiClient.cancelPending()
+        if (rawClient is CapriHttpClient) {
+            rawClient.cancelPending()
         }
     }
 

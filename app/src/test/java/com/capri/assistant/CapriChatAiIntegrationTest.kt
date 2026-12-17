@@ -3,8 +3,6 @@ package com.capri.assistant
 
 import com.capri.assistant.ai.AiRequest
 import com.capri.assistant.ai.AiResult
-import com.capri.assistant.ai.AiTurn
-import com.capri.assistant.ai.AiTurnAuthor
 import com.capri.assistant.ai.CapriAiClient
 import com.capri.assistant.ai.CapriAiConfig
 import com.capri.assistant.ai.CapriHttpClient
@@ -32,11 +30,14 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Integración Etapa 4: CapriChatViewModel + motor externo.
  *
- * Cubre los once escenarios obligatorios: respuesta válida,
- * fallback por conexión/timeout/401/429/502, respuesta inválida,
- * cancelación, solicitudes simultáneas, resultados antiguos,
- * ánimo/expresión locales, origen de respuesta e hilo principal
- * nunca bloqueado.
+ * Cubre los once escenarios: respuesta válida, fallback por
+ * conexión/timeout/401/429/502, respuesta inválida, cancelación,
+ * solicitudes simultáneas, resultados antiguos, ánimo/expresión
+ * locales, origen de respuesta e hilo principal nunca bloqueado.
+ *
+ * Etapa 5: el motor externo requiere consentimiento explícito;
+ * estas pruebas lo autorizan (el bloqueo sin consentimiento se
+ * cubre en CapriExternalConsentTest).
  */
 class CapriChatAiIntegrationTest {
 
@@ -57,6 +58,16 @@ class CapriChatAiIntegrationTest {
         CapriInitiative.clearAll()
     }
 
+    /** ViewModel con motor externo YA AUTORIZADO (consentimiento). */
+    private fun vmAutorizado(
+        fake: CapriAiClient,
+        executor: Executor? = direct
+    ): CapriChatViewModel {
+        val viewModel = CapriChatViewModel(aiClientOverride = fake, executor = executor)
+        viewModel.grantExternalConsent()
+        return viewModel
+    }
+
     // ---------------------------------------------------------------
     // 1. Respuesta válida del motor externo
     // ---------------------------------------------------------------
@@ -64,7 +75,7 @@ class CapriChatAiIntegrationTest {
     @Test
     fun respuestaValidaDelMotorUsaSuTextoYOrigenAI() {
         val fake = ScriptedClient(AiResult.Success("texto generado por Grok"))
-        val viewModel = CapriChatViewModel(aiClientOverride = fake, executor = direct)
+        val viewModel = vmAutorizado(fake)
 
         viewModel.sendMessage("hola")
 
@@ -97,7 +108,7 @@ class CapriChatAiIntegrationTest {
 
     private fun assertFallbackLocal(resultado: AiResult) {
         val fake = ScriptedClient(resultado)
-        val viewModel = CapriChatViewModel(aiClientOverride = fake, executor = direct)
+        val viewModel = vmAutorizado(fake)
 
         viewModel.sendMessage("hola")
 
@@ -134,7 +145,7 @@ class CapriChatAiIntegrationTest {
     fun stopCancelaLaSolicitudEnCursoYNoPublicaSuResultado() {
         val gate = CountDownLatch(1)
         val fake = GatedClient(gate, AiResult.Success("no debe aparecer"))
-        val viewModel = CapriChatViewModel(aiClientOverride = fake)
+        val viewModel = vmAutorizado(fake, executor = null)
 
         viewModel.sendMessage("pregunta larga")
         assertTrue(fake.started.await(3, TimeUnit.SECONDS))
@@ -156,7 +167,7 @@ class CapriChatAiIntegrationTest {
     fun clearSessionCancelaLaSolicitudEnCurso() {
         val gate = CountDownLatch(1)
         val fake = GatedClient(gate, AiResult.Success("no debe aparecer"))
-        val viewModel = CapriChatViewModel(aiClientOverride = fake)
+        val viewModel = vmAutorizado(fake, executor = null)
 
         viewModel.sendMessage("pregunta larga")
         assertTrue(fake.started.await(3, TimeUnit.SECONDS))
@@ -164,6 +175,7 @@ class CapriChatAiIntegrationTest {
         viewModel.clearSession()
         gate.countDown()
         fake.finished.await(3, TimeUnit.SECONDS)
+        settle()
 
         // En la sesión nueva solo está el aviso de limpieza.
         assertEquals(1, viewModel.messages.size)
@@ -182,7 +194,7 @@ class CapriChatAiIntegrationTest {
             first = AiResult.Success("respuesta de la solicitud antigua"),
             second = AiResult.Success("respuesta de la solicitud nueva")
         )
-        val viewModel = CapriChatViewModel(aiClientOverride = fake)
+        val viewModel = vmAutorizado(fake, executor = null)
 
         viewModel.sendMessage("primero")
         assertTrue(fake.started.await(3, TimeUnit.SECONDS))
@@ -210,7 +222,7 @@ class CapriChatAiIntegrationTest {
             first = AiResult.Success("resultado antiguo"),
             second = AiResult.Success("resultado nuevo")
         )
-        val viewModel = CapriChatViewModel(aiClientOverride = fake)
+        val viewModel = vmAutorizado(fake, executor = null)
 
         viewModel.sendMessage("primero")
         assertTrue(fake.started.await(3, TimeUnit.SECONDS))
@@ -240,9 +252,8 @@ class CapriChatAiIntegrationTest {
         val mensaje = "capri, ayudame con algo"
 
         val local = CapriCore().generateReply(mensaje)!!
-        val conMotor = CapriChatViewModel(
-            aiClientOverride = ScriptedClient(AiResult.Success("texto del modelo")),
-            executor = direct
+        val conMotor = vmAutorizado(
+            ScriptedClient(AiResult.Success("texto del modelo"))
         )
         conMotor.sendMessage(mensaje)
 
@@ -265,7 +276,7 @@ class CapriChatAiIntegrationTest {
             AiResult.Success("texto del motor"),
             AiResult.NetworkError
         )
-        val viewModel = CapriChatViewModel(aiClientOverride = fake, executor = direct)
+        val viewModel = vmAutorizado(fake)
 
         viewModel.sendMessage("primero")
         viewModel.sendMessage("segundo")
@@ -283,7 +294,7 @@ class CapriChatAiIntegrationTest {
     fun sendMessageNuncaBloqueaAlLlamadorDuranteLaRed() {
         val gate = CountDownLatch(1)
         val fake = GatedClient(gate, AiResult.Success("llegó tarde"))
-        val viewModel = CapriChatViewModel(aiClientOverride = fake) // hilo de fondo
+        val viewModel = vmAutorizado(fake, executor = null) // hilo de fondo
 
         val inicio = System.nanoTime()
         viewModel.sendMessage("pregunta")
