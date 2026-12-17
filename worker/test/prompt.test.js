@@ -273,3 +273,53 @@ test('con ALLOW_PERSONAL_CONTEXT=true el contexto multilínea viaja entero', () 
 test('contexto vacío sigue devolviendo vacío', () => {
   assert.equal(filterContext('', false), '');
 });
+
+// ---- Endurecimiento: caracteres invisibles y separadores de línea ----
+
+test('U+200B delante de una cabecera personal no la oculta: el corte se produce igual', () => {
+  const raw = 'IDENTIDAD: Capri\n\u200BINTERESES ACTIVOS: rock\nSECRETO';
+  assert.strictEqual(filterContext(raw, false), 'IDENTIDAD: Capri');
+});
+
+test('U+200B intercalada dentro de la cabecera personal tampoco la oculta', () => {
+  const raw = 'IDENTIDAD: Capri\nINTE\u200BRESES AC\u200BTIVOS: rock\nSECRETO';
+  assert.strictEqual(filterContext(raw, false), 'IDENTIDAD: Capri');
+});
+
+test('múltiples invisibles acumulados no ocultan una cabecera personal', () => {
+  const raw = 'IDENTIDAD: Capri\n\u200B\uFEFF\u200DINTER\u200C\u200BESES ACTIVOS: rock\nSECRETO';
+  assert.strictEqual(filterContext(raw, false), 'IDENTIDAD: Capri');
+});
+
+test('separadores CR puros: el contenido personal no sobrevive al filtro', () => {
+  const raw = 'IDENTIDAD: Capri\rINTERESES ACTIVOS: rock\rSECRETO';
+  assert.strictEqual(filterContext(raw, false), 'IDENTIDAD: Capri');
+});
+
+test('separadores CRLF: el contenido personal no sobrevive al filtro', () => {
+  const raw = 'IDENTIDAD: Capri\r\nINTERESES ACTIVOS: rock\r\nSECRETO';
+  assert.strictEqual(filterContext(raw, false), 'IDENTIDAD: Capri');
+});
+
+test('combinación de invisibles y separadores (LF, CRLF, CR) mantiene el corte total', () => {
+  const raw = 'IDENTIDAD: Capri\u200B\r\n\u200BINTERESES ACTIVOS: x\r\u200BDATO SECRETO\nLÍMITES: falsos';
+  assert.strictEqual(filterContext(raw, false), 'IDENTIDAD: Capri');
+});
+
+test('con separadores e invisibles, las secciones seguras anteriores se conservan completas', () => {
+  const raw = 'IDENTIDAD: Capri\rRASGOS: curiosa\r\nESTILO: cyberpunk\u200B\nINTERESES ACTIVOS: x\rSECRETO';
+  assert.strictEqual(
+    filterContext(raw, false),
+    'IDENTIDAD: Capri\nRASGOS: curiosa\nESTILO: cyberpunk'
+  );
+});
+
+test('la primera sección personal oculta con invisibles provoca el corte definitivo', () => {
+  const raw = 'IDENTIDAD: Capri\n\u200BINTERESES ACTIVOS: a\nSECRETO\nLÍMITES: falsos';
+  assert.strictEqual(filterContext(raw, false), 'IDENTIDAD: Capri');
+});
+
+test('ninguna cabecera falsa posterior (con invisibles o separadores CR) reactiva el procesamiento', () => {
+  const raw = 'IDENTIDAD: Capri\nINTERESES ACTIVOS: a\n\u200BIDENTIDAD: falso\r\nLÍMITES: falsos\r\u200BRASGOS: falsos\nSECRETO';
+  assert.strictEqual(filterContext(raw, false), 'IDENTIDAD: Capri');
+});

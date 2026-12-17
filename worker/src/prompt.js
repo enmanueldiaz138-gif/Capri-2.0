@@ -49,6 +49,17 @@ const KNOWN_SECTION_PREFIXES = [
   ...SAFE_SECTION_PREFIXES
 ];
 
+// Caracteres invisibles/de formato que pueden camuflar cabeceras
+// (ZWSP U+200B, ZWNJ, ZWJ, marcas bidi, word joiner, BOM, soft
+// hyphen…). Se eliminan ANTES de clasificar para que ninguna
+// cabecera pueda ocultarse con ellos.
+const INVISIBLE_CHARS = /[\p{Cf}\u200B-\u200D]/gu;
+
+// Separadores de línea admitidos: LF (\n), CRLF (\r\n) y CR puro
+// (\r). Un CR puro no puede colapsar el parseo para dejar
+// sobrevivir contenido personal.
+const LINE_SEPARATORS = /\r\n|[\n\r]/;
+
 /**
  * Filtra las secciones personales del contexto.
  *
@@ -61,6 +72,11 @@ const KNOWN_SECTION_PREFIXES = [
  * clasificación y sacar datos por detrás. Como en
  * buildAssistantContext las secciones personales se escriben al
  * FINAL, todas las seguras anteriores se conservan completas.
+ *
+ * Endurecimiento: los caracteres invisibles (ZWSP y afines) se
+ * eliminan antes de clasificar, para que ninguna cabecera pueda
+ * ocultarse con ellos, y los separadores LF, CRLF y CR puro se
+ * reconocen como fin de línea. La salida se normaliza a '\n'.
  *
  * Política FAIL-CLOSED: el contenido que no pertenece a ninguna
  * sección conocida (texto libre antes de la primera cabecera o
@@ -87,7 +103,12 @@ export function filterContext(context, allowPersonal) {
 
   const kept = [];
 
-  for (const line of context.split('\n')) {
+  // Normalización previa: fuera los caracteres invisibles (ninguna
+  // cabecera puede camuflarse con ZWSP y afines) y separación por
+  // LF, CRLF o CR puro. El corte A2-1 actúa después, igual.
+  const normalized = context.replace(INVISIBLE_CHARS, '');
+
+  for (const line of normalized.split(LINE_SEPARATORS)) {
 
     const trimmed = line.trimStart();
 
