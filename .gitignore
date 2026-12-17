@@ -33,3 +33,8 @@ Thumbs.db
 # Logs y profiling
 *.log
 *.hprof
+
+# Cloudflare Worker (capri-grok-bridge)
+worker/node_modules/
+worker/.wrangler/
+worker/dist/
