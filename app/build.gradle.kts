@@ -11,7 +11,11 @@ android {
     defaultConfig {
         applicationId = "com.capri.assistant"
         minSdk = 31
-        targetSdk = 31
+        // targetSdk alineado con compileSdk (requisito de Play Store
+        // desde 2024). La app no usa APIs afectadas por los cambios
+        // de comportamiento de targetSdk 32-34 (sin receivers, sin
+        // servicios, sin acceso a archivos ni Bluetooth).
+        targetSdk = 34
         versionCode = 2
         versionName = "2.0-etapa2"
     }
@@ -49,4 +53,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
+
+    testImplementation("junit:junit:4.13.2")
 }
