@@ -1,0 +1,248 @@
+package com.capri.assistant.ai
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.util.concurrent.CancellationException
+
+/**
+ * Cliente HTTP Android del puente Cloudflare Worker (Etapa 3).
+ *
+ * Implementa [CapriAiClient] tal y como lo definen los contratos
+ * de Etapa 1, sin modificarlos:
+ *
+ * - Envía peticiones POST JSON (`message`, `history`, `context`)
+ *   y interpreta las respuestas del Worker.
+ * - Un texto válido (no vacío y como máximo [MAX_REPLY_LENGTH]
+ *   caracteres) se devuelve como [AiResult.Success].
+ * - [AiResult.Timeout] si no hay respuesta a tiempo,
+ *   [AiResult.NetworkError] ante fallos de conexión,
+ *   [AiResult.HttpError] con el código ante respuestas HTTP de
+ *   error y [AiResult.InvalidResponse] ante respuestas vacías,
+ *   malformadas o fuera de contrato. Nunca se lanzan excepciones
+ *   por fallos de red o de servidor.
+ *
+ * HILO PRINCIPAL: el contrato es de ejecución bloqueante; los
+ * llamadores deben ejecutar [ask] fuera del hilo principal. Como
+ * defensa, [ask] se niega a ejecutarse en un hilo llamado "main"
+ * (el hilo principal de Android) en lugar de congelar la interfaz.
+ *
+ * CANCELACIÓN: [cancelPending] interrumpe las solicitudes en
+ * vuelo; [ask] termina entonces lanzando
+ * [java.util.concurrent.CancellationException] (una cancelación
+ * solicitada por el llamador no es un fallo de red ni de servidor
+ * y por eso no se codifica como [AiResult]). La instancia sigue
+ * siendo utilizable después de una cancelación.
+ *
+ * HONESTIDAD DE ORIGEN: el Worker puede responder con
+ * `origin: "fallback"` (su fallback local cuando Grok falla).
+ * Ese texto NUNCA se acepta como [AiResult.Success]: se traduce a
+ * [AiResult.InvalidResponse] para que el usuario vea el fallback
+ * LOCAL de Capri marcado como [CapriReplyOrigin.LOCAL_ENGINE],
+ * nunca como respuesta del motor externo.
+ *
+ * SEGURIDAD — LIMITACIÓN DOCUMENTADA (para revisión):
+ * la autenticación actual del Worker compara el secreto
+ * `APP_TOKEN` con la cabecera `X-Capri-Token`. Un token incluido
+ * en el APK NO es autenticación fuerte: cualquier persona puede
+ * extraerlo del paquete. Sirve solo para cortar el abuso casual y
+ * el tráfico no autorizado de baja sofisticación; no sustituye a
+ * una identidad real. Solución propuesta (NO implementada aquí,
+ * sujeta a revisión): emisión de credenciales por instalación
+ * tras una verificación de integridad (p. ej. Play Integrity
+ * attestada por el Worker), o un flujo de identidad del usuario,
+ * combinado con la limitación de tasa ya presente en el Worker.
+ * La clave de Grok (`GROK_API_KEY`) nunca aparece en la app.
+ *
+ * PRIVACIDAD: esta clase no registra nada en logs (ni mensajes,
+ * ni historial, ni contexto, ni respuestas, ni tokens). Las
+ * respuestas de error del servidor no se leen ni se conservan.
+ */
+class CapriHttpClient(
+    endpoint: String,
+    private val appToken: String = "",
+    private val connectTimeoutMs: Int = 10_000,
+    private val readTimeoutMs: Int = 30_000
+) : CapriAiClient {
+
+    private val target: URL = validateEndpoint(endpoint)
+
+    private val lock = Any()
+    private val activeCalls = mutableListOf<Call>()
+
+    /** Llamada HTTP en vuelo, para poder cancelarla. */
+    private class Call(val connection: HttpURLConnection) {
+        @Volatile
+        var cancelled: Boolean = false
+    }
+
+    override fun ask(request: AiRequest): AiResult {
+        checkNotMainThread()
+
+        val payload = CapriAiJson.encodeRequest(request).toByteArray(Charsets.UTF_8)
+        var call: Call? = null
+        try {
+            call = openCall(payload.size)
+            writePayload(call, payload)
+            return readOutcome(call)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (timeout: SocketTimeoutException) {
+            if (call?.cancelled == true) throw CancellationException("Solicitud cancelada")
+            return AiResult.Timeout
+        } catch (interrupted: InterruptedIOException) {
+            if (call?.cancelled == true || Thread.interrupted()) {
+                throw CancellationException("Solicitud cancelada")
+            }
+            return AiResult.Timeout
+        } catch (io: IOException) {
+            if (call?.cancelled == true || Thread.currentThread().isInterrupted) {
+                throw CancellationException("Solicitud cancelada")
+            }
+            return AiResult.NetworkError
+        } catch (unexpected: Exception) {
+            // Política de tolerancia a fallos: jamás excepciones
+            // hacia el llamador por un problema de red o servidor.
+            return AiResult.InvalidResponse
+        } finally {
+            call?.let {
+                unregister(it)
+                it.connection.disconnect()
+            }
+        }
+    }
+
+    /**
+     * Cancela las solicitudes en vuelo. Las llamadas a [ask]
+     * correspondientes terminan con
+     * [java.util.concurrent.CancellationException].
+     */
+    fun cancelPending() {
+        val calls = synchronized(lock) { activeCalls.toList() }
+        for (call in calls) {
+            call.cancelled = true
+            call.connection.disconnect()
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Internos
+    // ---------------------------------------------------------------
+
+    private fun openCall(contentLength: Int): Call {
+        val connection = target.openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = connectTimeoutMs
+        connection.readTimeout = readTimeoutMs
+        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        connection.setRequestProperty("Accept", "application/json")
+        if (appToken.isNotEmpty()) {
+            connection.setRequestProperty("X-Capri-Token", appToken)
+        }
+        connection.setFixedLengthStreamingMode(contentLength)
+        val call = Call(connection)
+        synchronized(lock) { activeCalls.add(call) }
+        return call
+    }
+
+    private fun writePayload(call: Call, payload: ByteArray) {
+        call.connection.outputStream.use { out -> out.write(payload) }
+    }
+
+    private fun readOutcome(call: Call): AiResult {
+        val code = call.connection.responseCode
+        if (code !in 200..299) {
+            // No se leen cuerpos de error: solo el código.
+            runCatching { call.connection.errorStream?.close() }
+            return AiResult.HttpError(code)
+        }
+
+        val body = readBodyCapped(call.connection) ?: return AiResult.InvalidResponse
+        val reply = CapriAiJson.parseReply(body) ?: return AiResult.InvalidResponse
+
+        // Contrato de Etapa 1 + honestidad de origen.
+        if (reply.reply.isEmpty() || reply.reply.length > MAX_REPLY_LENGTH) {
+            return AiResult.InvalidResponse
+        }
+        if (reply.origin != ORIGIN_GROK) {
+            // Fallback del Worker: nunca se presenta como respuesta
+            // del motor externo.
+            return AiResult.InvalidResponse
+        }
+        return AiResult.Success(reply.reply)
+    }
+
+    /** Lee el cuerpo con un tope de bytes; `null` si excede el tope. */
+    private fun readBodyCapped(connection: HttpURLConnection): String? {
+        val declared = connection.contentLengthLong
+        if (declared > MAX_RESPONSE_BYTES) return null
+        val out = ByteArrayOutputStream()
+        connection.inputStream.use { input ->
+            val buffer = ByteArray(8 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (out.size() + read > MAX_RESPONSE_BYTES) return null
+                out.write(buffer, 0, read)
+            }
+        }
+        return out.toByteArray().toString(Charsets.UTF_8)
+    }
+
+    private fun unregister(call: Call) {
+        synchronized(lock) { activeCalls.remove(call) }
+    }
+
+    private fun checkNotMainThread() {
+        check(Thread.currentThread().name != MAIN_THREAD_NAME) {
+            "ask() debe ejecutarse fuera del hilo principal"
+        }
+    }
+
+    companion object {
+        /**
+         * Endpoint de referencia NO funcional (RFC 2606): la
+         * Etapa 4 debe sustituirlo por la URL real del Worker
+         * desplegado. No se usa ninguna URL funcional inventada.
+         */
+        const val PLACEHOLDER_ENDPOINT: String = "https://worker.example.invalid"
+
+        /** Origen que el Worker indica cuando respondió Grok. */
+        private const val ORIGIN_GROK: String = "grok"
+
+        /** Nombre del hilo principal de Android. */
+        private const val MAIN_THREAD_NAME: String = "main"
+
+        /** Tope de bytes del cuerpo de respuesta (defensa de memoria). */
+        private const val MAX_RESPONSE_BYTES: Int = 64 * 1024
+
+        /**
+         * Valida el endpoint: HTTPS obligatorio (HTTP solo en
+         * loopback, como costura para pruebas locales) y sin
+         * credenciales embebidas en la URL.
+         */
+        internal fun validateEndpoint(raw: String): URL {
+            val url = try {
+                URL(raw)
+            } catch (error: Exception) {
+                throw IllegalArgumentException("URL de endpoint inválida")
+            }
+            require(url.userInfo == null) {
+                "La URL del endpoint no debe contener credenciales"
+            }
+            val isHttps = url.protocol == "https"
+            val isLoopback = url.protocol == "http" && url.host in LOOPBACK_HOSTS
+            require(isHttps || isLoopback) {
+                "El endpoint debe usar HTTPS (HTTP solo se admite en loopback para pruebas)"
+            }
+            return url
+        }
+
+        private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "::1", "[::1]")
+    }
+}
