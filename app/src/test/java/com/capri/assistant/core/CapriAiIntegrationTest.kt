@@ -4,12 +4,18 @@ package com.capri.assistant.core
 import com.capri.assistant.CapriPersonality
 import com.capri.assistant.ai.AiRequest
 import com.capri.assistant.ai.AiResult
+import com.capri.assistant.ai.AiTurnAuthor
 import com.capri.assistant.ai.CapriAiClient
 import com.capri.assistant.ai.CapriReplyOrigin
 import com.capri.assistant.ai.FakeCapriAiClient
+import com.capri.assistant.ai.MAX_HISTORY_TURNS
+import com.capri.assistant.ai.MAX_REPLY_LENGTH
+import com.capri.assistant.ai.MAX_TURN_LENGTH
 import com.capri.assistant.context.CapriContextManager
+import com.capri.assistant.context.ContextType
 import com.capri.assistant.expression.CapriExpressionState
 import com.capri.assistant.learning.CapriLearning
+import kotlin.coroutines.cancellation.CancellationException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -213,6 +219,170 @@ class CapriAiIntegrationTest {
 
         assertNull(core.generateReply("hola", messageId = " "))
         assertTrue(fake.requests.isEmpty())
+    }
+
+    // LÍMITE DE LONGITUD DE LA RESPUESTA (I-1)
+
+    @Test
+    fun respuestaDentroDelLimiteSeAcepta() {
+        val fake = FakeCapriAiClient()
+        val texto = "x".repeat(MAX_REPLY_LENGTH)
+        fake.enqueue(AiResult.Success(texto))
+
+        val core = CapriCore(aiClient = fake)
+        val turn = core.generateReply("hola")!!
+
+        assertEquals(texto, turn.replyText)
+        assertEquals(CapriReplyOrigin.AI_ENGINE, turn.origin)
+    }
+
+    @Test
+    fun respuestaPorEncimaDelLimiteCaeAlFallbackSinLlegarAlChat() {
+        val fake = FakeCapriAiClient()
+        val enorme = "x".repeat(MAX_REPLY_LENGTH + 1)
+        fake.enqueue(AiResult.Success(enorme))
+
+        val core = CapriCore(aiClient = fake)
+        val turn = core.generateReply("hola")!!
+
+        // Tratada como InvalidResponse: fallback local honesto.
+        assertEquals(CapriReplyOrigin.LOCAL_ENGINE, turn.origin)
+        assertEquals(CapriPersonality.respond("hola").text, turn.replyText)
+
+        // El texto enorme no llega al chat ni al contexto temporal.
+        assertFalse(turn.replyText.contains(enorme))
+        assertTrue(core.getContext().none { it.content.contains(enorme) })
+    }
+
+    // CANCELACIÓN ASÍNCRONA (I-2)
+
+    @Test
+    fun laCancelacionDelClienteSePropagaYNoSeAbsorbe() {
+        val clienteCancelante = object : CapriAiClient {
+            override fun ask(request: AiRequest): AiResult {
+                throw CancellationException("operación cancelada")
+            }
+        }
+
+        val core = CapriCore(aiClient = clienteCancelante)
+
+        var propagada: CancellationException? = null
+        try {
+            core.generateReply("hola")
+        } catch (e: CancellationException) {
+            propagada = e
+        }
+
+        // La cancelación no se convierte en fallback: se propaga
+        // al llamador para que la corrutina se cancele de verdad.
+        assertNotNull(propagada)
+    }
+
+    // HISTORIAL CONVERSACIONAL (M-1)
+
+    @Test
+    fun elHistorialIncluyeElDialogoRecienteEnOrdenCronologico() {
+        val local = CapriCore()
+        local.generateReply("primera pregunta")
+        local.generateReply("segunda pregunta")
+
+        val fake = FakeCapriAiClient()
+        fake.enqueue(AiResult.Success("ok"))
+        CapriCore(aiClient = fake).generateReply("tercera pregunta")
+
+        val history = fake.requests[0].history
+
+        assertEquals(4, history.size)
+        assertEquals(AiTurnAuthor.USER, history[0].author)
+        assertEquals("primera pregunta", history[0].text)
+        assertEquals(AiTurnAuthor.CAPRI, history[1].author)
+        assertEquals(AiTurnAuthor.USER, history[2].author)
+        assertEquals("segunda pregunta", history[2].text)
+        assertEquals(AiTurnAuthor.CAPRI, history[3].author)
+    }
+
+    @Test
+    fun elHistorialNoIncluyeElMensajeActual() {
+        val local = CapriCore()
+        local.generateReply("previo")
+
+        val fake = FakeCapriAiClient()
+        fake.enqueue(AiResult.Success("ok"))
+        CapriCore(aiClient = fake).generateReply("actual")
+
+        val request = fake.requests[0]
+        assertEquals("actual", request.message)
+        assertTrue(request.history.none { it.text == "actual" })
+    }
+
+    @Test
+    fun elHistorialEstaLimitadoEnCantidadYConservaLosRecientes() {
+        val local = CapriCore()
+        for (i in 1..(MAX_HISTORY_TURNS + 2)) {
+            local.generateReply("mensaje $i")
+        }
+
+        val fake = FakeCapriAiClient()
+        fake.enqueue(AiResult.Success("ok"))
+        CapriCore(aiClient = fake).generateReply("mensaje final")
+
+        val history = fake.requests[0].history
+
+        assertEquals(MAX_HISTORY_TURNS, history.size)
+        assertTrue(history.any { it.text == "mensaje ${MAX_HISTORY_TURNS + 2}" })
+        assertTrue(history.none { it.text == "mensaje 1" })
+    }
+
+    @Test
+    fun elHistorialTruncaTurnosMuyLargos() {
+        val local = CapriCore()
+        local.generateReply("z".repeat(MAX_TURN_LENGTH + 200))
+
+        val fake = FakeCapriAiClient()
+        fake.enqueue(AiResult.Success("ok"))
+        CapriCore(aiClient = fake).generateReply("hola")
+
+        val history = fake.requests[0].history
+
+        assertEquals(AiTurnAuthor.USER, history[0].author)
+        assertEquals(MAX_TURN_LENGTH, history[0].text.length)
+    }
+
+    @Test
+    fun elHistorialSoloIncluyeElDialogoNoNotasInternas() {
+        val local = CapriCore()
+        local.generateReply("hola")
+
+        // Nota interna de Capri: NO forma parte del diálogo.
+        local.registerContext(
+            id = "nota-interna-1",
+            content = "NOTA INTERNA DE CAPRI",
+            type = ContextType.TOPIC,
+            importance = 3
+        )
+
+        val fake = FakeCapriAiClient()
+        fake.enqueue(AiResult.Success("ok"))
+        CapriCore(aiClient = fake).generateReply("y ahora")
+
+        val history = fake.requests[0].history
+
+        assertTrue(history.none { it.text.contains("NOTA INTERNA") })
+    }
+
+    @Test
+    fun elHistorialNoSobreviveALaLimpiezaDeSesion() {
+        val local = CapriCore()
+        local.generateReply("previo")
+        local.clearSessionContext()
+
+        val fake = FakeCapriAiClient()
+        fake.enqueue(AiResult.Success("ok"))
+        CapriCore(aiClient = fake).generateReply("nueva sesión")
+
+        // Memoria volátil de la sesión: sin datos de sesiones
+        // anteriores ni memoria permanente.
+        assertTrue(fake.requests[0].history.isEmpty())
     }
 
     // UTILIDADES

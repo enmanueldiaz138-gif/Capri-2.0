@@ -60,6 +60,44 @@ class CapriAiContractTest {
     }
 
     @Test
+    fun aiRequestSeparaMensajeHistorialYContexto() {
+        val turno = AiTurn(author = AiTurnAuthor.USER, text = "previo")
+
+        val request = AiRequest(
+            message = "actual",
+            history = listOf(turno),
+            context = "IDENTIDAD: ..."
+        )
+
+        // Los tres campos son independientes.
+        assertEquals("actual", request.message)
+        assertEquals(listOf(turno), request.history)
+        assertEquals("IDENTIDAD: ...", request.context)
+
+        // Por defecto: sin historial.
+        assertTrue(AiRequest(message = "x").history.isEmpty())
+    }
+
+    @Test
+    fun aiTurnLlevaAutorYTexto() {
+        val turno = AiTurn(author = AiTurnAuthor.CAPRI, text = "hola")
+
+        assertEquals(AiTurnAuthor.CAPRI, turno.author)
+        assertEquals("hola", turno.text)
+        assertEquals(2, AiTurnAuthor.values().size)
+    }
+
+    @Test
+    fun limitesDelContratoEstanDefinidosYSonCoherentes() {
+        // Límite de respuesta documentado para el puente.
+        assertTrue(MAX_REPLY_LENGTH in 1..20000)
+
+        // Historial limitado en cantidad y en tamaño por turno.
+        assertTrue(MAX_HISTORY_TURNS in 1..50)
+        assertTrue(MAX_TURN_LENGTH in 1..MAX_REPLY_LENGTH)
+    }
+
+    @Test
     fun origenesDistinguenMotorLocalYExterno() {
         assertEquals(2, CapriReplyOrigin.values().size)
         assertNotNull(CapriReplyOrigin.LOCAL_ENGINE)

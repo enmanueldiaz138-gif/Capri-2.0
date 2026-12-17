@@ -7,9 +7,15 @@ import com.capri.assistant.CapriMood
 import com.capri.assistant.CapriPersonality as CapriVoice
 import com.capri.assistant.ai.AiRequest
 import com.capri.assistant.ai.AiResult
+import com.capri.assistant.ai.AiTurn
+import com.capri.assistant.ai.AiTurnAuthor
 import com.capri.assistant.ai.CapriAiClient
 import com.capri.assistant.ai.CapriReplyOrigin
+import com.capri.assistant.ai.MAX_REPLY_LENGTH
+import com.capri.assistant.ai.MAX_HISTORY_TURNS
+import com.capri.assistant.ai.MAX_TURN_LENGTH
 import com.capri.assistant.values.CapriValues
+import kotlin.coroutines.cancellation.CancellationException
 import com.capri.assistant.personality.CapriPersonality
 import com.capri.assistant.reasoning.CapriReasoning
 import com.capri.assistant.reasoning.CapriAnalysis
@@ -336,9 +342,14 @@ class CapriCore(
      * DESACTIVADO por defecto: sin cliente, siempre devuelve null
      * y la respuesta se genera con el motor local de Capri.
      *
-     * Cualquier fallo — timeout, red, HTTP, respuesta inválida o
+     * Cualquier fallo — timeout, red, HTTP, respuesta inválida,
+     * texto vacío, texto por encima de [MAX_REPLY_LENGTH] o
      * excepción del cliente — cae al respaldo local, que NUNCA se
      * etiqueta como respuesta del motor externo.
+     *
+     * La cancelación de una operación asíncrona ([CancellationException])
+     * NO se absorbe ni se convierte en fallback: se propaga al
+     * llamador.
      */
     private fun requestAiText(
         message: String,
@@ -351,13 +362,25 @@ class CapriCore(
             val aiResult = client.ask(
                 AiRequest(
                     message = message,
+                    history = buildAiHistory(result),
                     context = buildAssistantContext(result)
                 )
             )
 
             when (aiResult) {
-                is AiResult.Success ->
-                    aiResult.text.trim().takeIf { it.isNotBlank() }
+                is AiResult.Success -> {
+                    val text = aiResult.text
+
+                    if (text.length > MAX_REPLY_LENGTH) {
+                        // Una respuesta excesivamente grande es
+                        // inválida: se trata como InvalidResponse
+                        // y se usa el fallback local. Nunca llega
+                        // al chat.
+                        null
+                    } else {
+                        text.trim().takeIf { it.isNotBlank() }
+                    }
+                }
 
                 is AiResult.Timeout,
                 is AiResult.NetworkError,
@@ -365,10 +388,51 @@ class CapriCore(
                 is AiResult.InvalidResponse ->
                     null
             }
+        } catch (e: CancellationException) {
+            // La cancelación nunca se absorbe: se propaga.
+            throw e
         } catch (e: Exception) {
             // Un cliente defectuoso nunca rompe la conversación.
             null
         }
+    }
+
+    /**
+     * Historial VOLÁTIL del diálogo de la sesión actual, para dar
+     * continuidad a la petición al motor de inteligencia.
+     *
+     * Solo incluye turnos del diálogo (usuario y respuestas de
+     * Capri), en orden cronológico, limitado a [MAX_HISTORY_TURNS]
+     * turnos y [MAX_TURN_LENGTH] caracteres por turno. Excluye el
+     * mensaje actual (viaja por separado en `AiRequest.message`),
+     * las notas internas de Capri y cualquier dato de sesiones
+     * anteriores. No hay memoria permanente.
+     */
+    private fun buildAiHistory(
+        result: CapriConversationResult
+    ): List<AiTurn> {
+
+        val currentEntryId = result.contextEntry?.id
+
+        return getContext()
+            .filter {
+                it.id != currentEntryId &&
+                    (
+                        it.type == ContextType.USER_MESSAGE ||
+                            it.type == ContextType.CAPRI_RESPONSE
+                        )
+            }
+            .takeLast(MAX_HISTORY_TURNS)
+            .map {
+                AiTurn(
+                    author = if (it.type == ContextType.USER_MESSAGE) {
+                        AiTurnAuthor.USER
+                    } else {
+                        AiTurnAuthor.CAPRI
+                    },
+                    text = it.content.take(MAX_TURN_LENGTH)
+                )
+            }
     }
 
     /**
