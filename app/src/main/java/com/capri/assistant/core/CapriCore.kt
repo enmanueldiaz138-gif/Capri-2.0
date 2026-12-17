@@ -68,7 +68,8 @@ data class CapriConversationResult(
     val messageId: String,
     val reasoning: CapriAnalysis,
     val observation: ConversationObservation?,
-    val contextEntry: CapriContextEntry?
+    val contextEntry: CapriContextEntry?,
+    val expression: CapriExpressionState
 )
 
 class CapriCore {
@@ -156,8 +157,66 @@ class CapriCore {
             messageId = messageId,
             reasoning = reasoning,
             observation = observation,
-            contextEntry = contextEntry
+            contextEntry = contextEntry,
+            expression = selectExpression(message, reasoning)
         )
+    }
+
+    /**
+     * CORE decide la expresión visual a partir del contexto
+     * y de la intención detectada. No depende de respuestas
+     * locales antiguas ni de la respuesta del servidor.
+     */
+    private fun selectExpression(
+        message: String,
+        reasoning: CapriAnalysis
+    ): CapriExpressionState {
+        val text = message.trim().lowercase()
+            .replace("á", "a")
+            .replace("é", "e")
+            .replace("í", "i")
+            .replace("ó", "o")
+            .replace("ú", "u")
+
+        return when {
+            text.isBlank() ->
+                CapriExpressionState.NORMAL
+
+            listOf(
+                "sorprendeme", "no puede ser", "increible",
+                "wow", "enserio", "de verdad?"
+            ).any { text.contains(it) } ->
+                CapriExpressionState.SURPRISED
+
+            listOf(
+                "hola", "buenas", "gracias", "genial",
+                "perfecto", "excelente", "jaj", "listo"
+            ).any { text.contains(it) } ->
+                CapriExpressionState.HAPPY
+
+            listOf(
+                "estoy triste", "me siento mal", "estoy frustrado",
+                "estoy frustrada", "me preocupa", "tengo miedo",
+                "estoy cansado", "estoy cansada", "no funciona",
+                "fallo", "error", "me molesta"
+            ).any { text.contains(it) } ->
+                CapriExpressionState.THINKING
+
+            reasoning.intent == com.capri.assistant.reasoning.CapriIntent.RESEARCH ->
+                CapriExpressionState.THINKING
+
+            reasoning.intent == com.capri.assistant.reasoning.CapriIntent.CREATIVE_TASK ->
+                CapriExpressionState.CURIOUS
+
+            reasoning.intent == com.capri.assistant.reasoning.CapriIntent.QUESTION ->
+                CapriExpressionState.CURIOUS
+
+            text.contains("capri") || text.contains("ayudame") ->
+                CapriExpressionState.CURIOUS
+
+            else ->
+                CapriExpressionState.NORMAL
+        }
     }
 
     /**
@@ -250,9 +309,10 @@ class CapriCore {
 
     // EXPRESIONES
 
+    @androidx.annotation.DrawableRes
     fun getExpressionImage(
         state: CapriExpressionState
-    ): String =
+    ): Int =
         CapriExpression.imageFor(state)
 
     fun getAvailableExpressions(): List<CapriExpressionState> =
@@ -355,12 +415,17 @@ class CapriCore {
             canPause
         )
 
+    /**
+     * Actualiza el estado de una tarea por identificador.
+     * Solo se modifica el estado: el resto de los datos
+     * de la tarea se conservan intactos.
+     */
     fun updateActivityTask(
-        task: CapriActivityTask,
+        id: String,
         newStatus: CapriTaskStatus
-    ): CapriActivityTask =
+    ): CapriActivityTask? =
         CapriActivity.updateStatus(
-            task,
+            id,
             newStatus
         )
 
@@ -375,6 +440,21 @@ class CapriCore {
 
     fun failActivityTask(id: String) =
         CapriActivity.failTask(id)
+
+    /**
+     * STOP: cancela una tarea que todavía no se ha ejecutado
+     * (PENDIENTE o PAUSA). Las tareas en ejecución deben
+     * pausarse primero; nunca se cancelan en caliente.
+     */
+    fun cancelActivityTask(id: String): CapriActivityTask? =
+        CapriActivity.cancelTask(id)
+
+    /**
+     * STOP: cancela todas las acciones pendientes que todavía
+     * no se hayan ejecutado. Devuelve el número de canceladas.
+     */
+    fun stopPendingActions(): Int =
+        CapriActivity.stopPendingTasks()
 
     fun getActivityTask(id: String): CapriActivityTask? =
         CapriActivity.getTask(id)
@@ -402,19 +482,24 @@ class CapriCore {
 
     // EXPERIENCIAS
 
+    /**
+     * Registra una experiencia como NO confirmada.
+     *
+     * La confirmación es una acción explícita y verificable
+     * del usuario: debe realizarse mediante [confirmExperience].
+     * Un parámetro programático nunca equivale a consentimiento.
+     */
     fun registerExperience(
         id: String,
         description: String,
         type: ExperienceType,
-        importance: Int = 5,
-        confirmed: Boolean = false
+        importance: Int = 5
     ): CapriExperienceEntry? =
         CapriExperience.register(
             id,
             description,
             type,
-            importance,
-            confirmed
+            importance
         )
 
     fun getExperiences(): List<CapriExperienceEntry> =
@@ -450,6 +535,61 @@ class CapriCore {
     fun getExperienceCount(): Int =
         CapriExperience.getExperienceCount()
 
+    /**
+     * Construye el contexto operativo que acompaña cada petición al modelo.
+     * Solo incluye identidad protegida y datos que ya están en los módulos
+     * temporales/confirmados; no crea recuerdos ni aprende automáticamente.
+     */
+    fun buildAssistantContext(
+        result: CapriConversationResult
+    ): String = buildString {
+        appendLine("IDENTIDAD: ${getIdentity()}")
+        appendLine("PRINCIPIOS PROTEGIDOS: ${getProtectedPrinciples().joinToString("; ")}")
+        appendLine("RASGOS: ${getPersonalityTraits().joinToString("; ")}")
+        appendLine("ESTILO: ${getCommunicationStyle().joinToString("; ")}")
+        appendLine("REGLA DE PERSONALIDAD: ${getPersonalityRule()}")
+        appendLine("INTENCIÓN DETECTADA: ${result.reasoning.intent.name}")
+        appendLine("EXPRESIÓN VISUAL: ${result.expression.name}")
+        appendLine(
+            "LÍMITES: no afirmes tener conciencia humana, " +
+                "no inventes recuerdos ni experiencias y distingue hechos de hipótesis."
+        )
+
+        val interests = getActiveInterests().take(5)
+        if (interests.isNotEmpty()) {
+            appendLine(
+                "INTERESES ACTIVOS: " +
+                    interests.joinToString("; ") { "${it.name}: ${it.description}" }
+            )
+        }
+
+        val confirmedExperiences = getExperiences()
+            .filter { it.confirmed }
+            .takeLast(3)
+        if (confirmedExperiences.isNotEmpty()) {
+            appendLine(
+                "EXPERIENCIAS CONFIRMADAS: " +
+                    confirmedExperiences.joinToString("; ") { it.description }
+            )
+        }
+
+        // Una hipótesis nunca se presenta como hecho confirmado:
+        // cada aprendizaje se etiqueta con su nivel de evidencia.
+        val userLearnings = getUserLearnings()
+            .filter { it.status != LearningStatus.REJECTED }
+            .take(5)
+        if (userLearnings.isNotEmpty()) {
+            appendLine(
+                "APRENDIZAJES DEL USUARIO " +
+                    "(nivel de evidencia entre corchetes; " +
+                    "una hipótesis no es un hecho confirmado): " +
+                    userLearnings.joinToString("; ") {
+                        "[${it.status}] ${it.observation}"
+                    }
+            )
+        }
+    }
+
     // APRENDIZAJE DIRECTO CONTROLADO
 
     fun registerLearningObservation(
@@ -457,17 +597,24 @@ class CapriCore {
         evidenceId: String,
         subject: LearningSubject,
         observation: String,
+        userConfirmed: Boolean,
         containsPrivateData: Boolean = false,
         authorized: Boolean = false
-    ): CapriLearningEntry? =
-        CapriLearning.observe(
-            id,
-            evidenceId,
-            subject,
-            observation,
-            containsPrivateData,
-            authorized
+    ): CapriLearningEntry? {
+        // El análisis nunca equivale a consentimiento.
+        // Esta función solo debe llamarse después de una
+        // confirmación explícita en la interfaz.
+        if (!userConfirmed) return null
+
+        return CapriLearning.observe(
+            id = id,
+            evidenceId = evidenceId,
+            subject = subject,
+            observation = observation,
+            containsPrivateData = containsPrivateData,
+            authorized = authorized
         )
+    }
 
     fun getLearnings(): List<CapriLearningEntry> =
         CapriLearning.getAll()
