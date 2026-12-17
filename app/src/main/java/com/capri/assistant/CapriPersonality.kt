@@ -1,6 +1,22 @@
 
 package com.capri.assistant
 
+/**
+ * MOTOR LOCAL DE RESPUESTAS DE CAPRI.
+ *
+ * Genera la voz de Capri en la conversación directa,
+ * con su personalidad propia (joven, juguetona, honesta).
+ *
+ * Los rasgos estables de la personalidad viven en
+ * [com.capri.assistant.personality.CapriPersonality];
+ * este objeto es el motor de respuesta local, no un
+ * sustituto de la personalidad ni un asistente genérico.
+ *
+ * La expresión visual NO se decide aquí: la decide el
+ * núcleo (CapriCore.selectExpression) a partir del
+ * análisis del mensaje.
+ */
+
 enum class CapriMood {
     NORMAL,
     HAPPY,

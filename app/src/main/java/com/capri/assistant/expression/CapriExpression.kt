@@ -1,8 +1,18 @@
+
 package com.capri.assistant.expression
+
+import androidx.annotation.DrawableRes
+
+import com.capri.assistant.R
 
 /**
  * CAPRI EXPRESSION
  * Gestiona los estados visuales de Capri.
+ *
+ * Devuelve identificadores de recursos tipados
+ * (@DrawableRes) en lugar de nombres por cadena:
+ * un recurso renombrado se detecta en compilación,
+ * no como un fallo en tiempo de ejecución.
  */
 
 enum class CapriExpressionState {
@@ -16,27 +26,28 @@ enum class CapriExpressionState {
 
 object CapriExpression {
 
+    @DrawableRes
     fun imageFor(
         state: CapriExpressionState
-    ): String {
+    ): Int {
         return when (state) {
             CapriExpressionState.NORMAL ->
-                "capri_normal"
+                R.drawable.capri_normal
 
             CapriExpressionState.HAPPY ->
-                "capri_feliz"
+                R.drawable.capri_feliz
 
             CapriExpressionState.THINKING ->
-                "capri_seria"
+                R.drawable.capri_seria
 
             CapriExpressionState.CURIOUS ->
-                "capri_curiosa"
+                R.drawable.capri_curiosa
 
             CapriExpressionState.SURPRISED ->
-                "capri_sorprendida"
+                R.drawable.capri_sorprendida
 
             CapriExpressionState.ANGRY ->
-                "capri_enojada"
+                R.drawable.capri_enojada
         }
     }
 }

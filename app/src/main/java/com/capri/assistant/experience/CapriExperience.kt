@@ -34,16 +34,19 @@ object CapriExperience {
         mutableListOf<CapriExperienceEntry>()
 
     /**
-     * Registra una experiencia nueva.
+     * Registra una experiencia nueva, siempre NO confirmada.
      * Los identificadores duplicados son rechazados.
+     *
+     * La confirmación es una acción explícita y verificable
+     * del usuario: se realiza mediante [confirm]. Un parámetro
+     * programático nunca equivale a consentimiento.
      */
     @Synchronized
     fun register(
         id: String,
         description: String,
         type: ExperienceType,
-        importance: Int = 5,
-        confirmed: Boolean = false
+        importance: Int = 5
     ): CapriExperienceEntry? {
 
         if (id.isBlank() || description.isBlank()) {
@@ -59,7 +62,7 @@ object CapriExperience {
             description = description,
             type = type,
             importance = importance.coerceIn(1, 10),
-            confirmed = confirmed
+            confirmed = false
         )
 
         experiences.add(experience)
