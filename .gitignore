@@ -1,0 +1,35 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Android Studio / IntelliJ
+*.iml
+.idea/
+.navigation/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Localización y secretos (nunca versionar)
+local.properties
+*.jks
+*.keystore
+keystore.properties
+
+# Salidas de compilación
+*.apk
+*.aab
+*.ap_
+*.dex
+bin/
+gen/
+out/
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Logs y profiling
+*.log
+*.hprof
