@@ -785,9 +785,17 @@ class CapriCore(
         CapriExperience.getExperienceCount()
 
     /**
-     * Construye el contexto operativo que acompaña cada petición al modelo.
-     * Solo incluye identidad protegida y datos que ya están en los módulos
-     * temporales/confirmados; no crea recuerdos ni aprende automáticamente.
+     * Contexto OPERATIVO SEGURO que acompaña cada petición al
+     * modelo: identidad protegida, principios, personalidad,
+     * estilo, límites, intención y expresión.
+     *
+     * PRIVACIDAD: NO incluye datos personales (intereses,
+     * experiencias ni aprendizajes). El consentimiento para el
+     * aprendizaje local NO habilita el envío de esos datos a
+     * Cloudflare ni a Grok: permanecen en el dispositivo. La
+     * autorización externa explícita es de una etapa posterior
+     * (interfaz de consentimiento externo, todavía no
+     * implementada). No crea recuerdos ni aprende automáticamente.
      */
     fun buildAssistantContext(
         result: CapriConversationResult
@@ -803,7 +811,20 @@ class CapriCore(
             "LÍMITES: no afirmes tener conciencia humana, " +
                 "no inventes recuerdos ni experiencias y distingue hechos de hipótesis."
         )
+    }
 
+    /**
+     * Contexto PERSONAL del usuario: intereses, experiencias
+     * confirmadas y aprendizajes.
+     *
+     * PRIVACIDAD: este bloque NUNCA se envía al motor externo
+     * (no forma parte de `AiRequest.context`). Se mantiene
+     * separado y disponible solo en el dispositivo para una
+     * futura etapa de consentimiento externo. Que el usuario
+     * haya confirmado un aprendizaje local no significa que
+     * autorice enviarlo a Cloudflare o a Grok.
+     */
+    fun buildPersonalContext(): String = buildString {
         val interests = getActiveInterests().take(5)
         if (interests.isNotEmpty()) {
             appendLine(

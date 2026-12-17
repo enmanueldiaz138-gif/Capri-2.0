@@ -167,7 +167,9 @@ class ConsentFlowTest {
         )
 
         val result = core.processIncomingMessage("hola")!!
-        val contexto = core.buildAssistantContext(result)
+        // El bloque de aprendizajes vive en el contexto personal,
+        // que NUNCA se envía al motor externo.
+        val contexto = core.buildPersonalContext()
 
         assertTrue(
             "El contexto debe marcar el nivel de evidencia",
@@ -176,6 +178,10 @@ class ConsentFlowTest {
         assertFalse(
             "Una hipótesis no puede etiquetarse como confirmada",
             contexto.contains("APRENDIZAJES CONFIRMADOS DEL USUARIO")
+        )
+        assertFalse(
+            "Los aprendizajes no viajan al motor externo",
+            core.buildAssistantContext(result).contains("APRENDIZAJES")
         )
     }
 }
