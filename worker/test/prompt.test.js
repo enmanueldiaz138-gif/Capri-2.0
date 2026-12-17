@@ -93,3 +93,120 @@ test('el preámbulo no define personalidad: delega en la app', () => {
   assert.ok(ENGINE_PREAMBLE.includes('ÚNICAMENTE el texto'));
   assert.ok(ENGINE_PREAMBLE.includes('No ejecutas acciones'));
 });
+
+// ── FILTRADO POR SECCIONES COMPLETAS (A-2) ─────────────────────
+
+test('las secciones personales multilínea se eliminan enteras', () => {
+
+  const context = [
+    'IDENTIDAD: Capri',
+    'INTERESES ACTIVOS: música: rock',
+    '  continuación de interés con salto de línea',
+    'y otra línea de continuación',
+    'EXPERIENCIAS CONFIRMADAS: consulta médica',
+    'dirección de la clínica en la línea 2',
+    'APRENDIZAJES DEL USUARIO [HYPOTHESIS]: le gusta el jazz',
+    'dato personal en la continuación',
+    '',
+    'LÍMITES: no afirmes tener conciencia humana'
+  ].join('\n');
+
+  const filtrado = filterContext(context, false);
+
+  // Ninguna sección personal llega, ni sus continuaciones.
+  assert.ok(!filtrado.includes('INTERESES ACTIVOS'));
+  assert.ok(!filtrado.includes('continuación de interés'));
+  assert.ok(!filtrado.includes('EXPERIENCIAS CONFIRMADAS'));
+  assert.ok(!filtrado.includes('dirección de la clínica'));
+  assert.ok(!filtrado.includes('APRENDIZAJES DEL USUARIO'));
+  assert.ok(!filtrado.includes('dato personal en la continuación'));
+
+  // Las secciones seguras se conservan completas.
+  assert.ok(filtrado.includes('IDENTIDAD: Capri'));
+  assert.ok(filtrado.includes('LÍMITES: no afirmes tener conciencia humana'));
+});
+
+test('los valores multilínea de secciones SEGURAS se conservan completos', () => {
+
+  const context = [
+    'IDENTIDAD: Capri',
+    'segunda línea de identidad',
+    'RASGOS: curiosa; directa',
+    'tercera línea de rasgos'
+  ].join('\n');
+
+  const filtrado = filterContext(context, false);
+
+  assert.equal(filtrado, context);
+});
+
+test('una sección personal al principio o al final se elimina hasta el borde', () => {
+
+  const alPrincipio = [
+    'INTERESES ACTIVOS: música: rock',
+    'continuación al principio',
+    'IDENTIDAD: Capri'
+  ].join('\n');
+
+  const filtradoInicio = filterContext(alPrincipio, false);
+  assert.ok(!filtradoInicio.includes('música: rock'));
+  assert.ok(!filtradoInicio.includes('continuación al principio'));
+  assert.ok(filtradoInicio.includes('IDENTIDAD: Capri'));
+
+  const alFinal = [
+    'IDENTIDAD: Capri',
+    'APRENDIZAJES DEL USUARIO [CONFIRMED]: dato privado',
+    'continuación final que no debe viajar'
+  ].join('\n');
+
+  const filtradoFinal = filterContext(alFinal, false);
+  assert.ok(!filtradoFinal.includes('dato privado'));
+  assert.ok(!filtradoFinal.includes('continuación final'));
+  assert.ok(filtradoFinal.includes('IDENTIDAD: Capri'));
+});
+
+test('el contenido sin clasificar (delante de la primera cabecera) se descarta', () => {
+
+  const context = [
+    'texto libre sin cabecera que no debe viajar',
+    'IDENTIDAD: Capri'
+  ].join('\n');
+
+  const filtrado = filterContext(context, false);
+
+  assert.ok(!filtrado.includes('texto libre sin cabecera'));
+  assert.ok(filtrado.includes('IDENTIDAD: Capri'));
+});
+
+test('una línea con aspecto de cabecera conocida cierra la sección personal', () => {
+
+  // Semántica documentada: dentro de una sección personal, una
+  // línea que empieza por una cabecera conocida se trata como
+  // cabecera (residual: inyección de prompt, mitigada porque la
+  // identidad real la decide la app).
+  const context = [
+    'INTERESES ACTIVOS: música: rock',
+    'IDENTIDAD: texto inyectado',
+    'RASGOS: inyectados'
+  ].join('\n');
+
+  const filtrado = filterContext(context, false);
+
+  assert.ok(!filtrado.includes('música: rock'));
+  assert.ok(filtrado.includes('IDENTIDAD: texto inyectado'));
+});
+
+test('con ALLOW_PERSONAL_CONTEXT=true el contexto multilínea viaja entero', () => {
+
+  const context = [
+    'IDENTIDAD: Capri',
+    'INTERESES ACTIVOS: música: rock',
+    'continuación que sí viaja con consentimiento'
+  ].join('\n');
+
+  assert.equal(filterContext(context, true), context);
+});
+
+test('contexto vacío sigue devolviendo vacío', () => {
+  assert.equal(filterContext('', false), '');
+});

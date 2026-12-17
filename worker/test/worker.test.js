@@ -20,6 +20,7 @@ const BASE_ENV = {
   GROK_API_URL: 'https://api.x.ai/v1/chat/completions',
   GROK_MODEL: 'grok-4.7',
   GROK_TIMEOUT_MS: '5000',
+  APP_TOKEN: 'token-de-prueba-no-real',
   ALLOW_PERSONAL_CONTEXT: 'false'
 };
 
@@ -36,7 +37,7 @@ function post(body, { env = BASE_ENV, ip = nextIp(), headers = {} } = {}) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': ip,
+      'CF-Connecting-IP': ip, 'X-Capri-Token': BASE_ENV.APP_TOKEN,
       ...headers
     },
     body
@@ -99,7 +100,7 @@ test('la llamada a Grok lleva el mensaje, el historial y la clave', async () => 
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp()
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
     },
     body: JSON.stringify({
       message: 'actual',
@@ -130,7 +131,7 @@ test('método distinto de POST se rechaza con 405', async () => {
   for (const method of ['GET', 'PUT', 'DELETE', 'OPTIONS']) {
     const request = new Request('https://capri-bridge.test/', {
       method,
-      headers: { 'CF-Connecting-IP': nextIp() }
+      headers: { 'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN }
     });
     const response = await handleRequest(request, BASE_ENV, {
       fetch: fakeGrok.ok('x')
@@ -149,7 +150,7 @@ test('Content-Type incorrecto se rechaza con 415', async () => {
     method: 'POST',
     headers: {
       'Content-Type': 'text/plain',
-      'CF-Connecting-IP': nextIp()
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
     },
     body: '{}'
   });
@@ -170,7 +171,7 @@ test('cuerpo excesivo se rechaza con 413 (por cabecera y por lectura)', async ()
     headers: {
       'Content-Type': 'application/json',
       'Content-Length': String(MAX_BODY_BYTES + 1),
-      'CF-Connecting-IP': nextIp()
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
     },
     body: '{}'
   });
@@ -184,7 +185,7 @@ test('cuerpo excesivo se rechaza con 413 (por cabecera y por lectura)', async ()
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp()
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
     },
     body: 'x'.repeat(MAX_BODY_BYTES + 100)
   });
@@ -219,7 +220,7 @@ test('JSON malformado y campos fuera de contrato se rechazan con 400', async () 
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'CF-Connecting-IP': nextIp()
+        'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
       },
       body: cuerpo
     });
@@ -245,7 +246,7 @@ test('respuesta vacía de Grok se rechaza con 502 empty_response', async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'CF-Connecting-IP': nextIp()
+        'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
       },
       body: JSON.stringify({ message: 'hola' })
     });
@@ -272,7 +273,7 @@ test('respuesta malformada de Grok se rechaza con 502 invalid_response', async (
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'CF-Connecting-IP': nextIp()
+        'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
       },
       body: JSON.stringify({ message: 'hola' })
     });
@@ -290,7 +291,7 @@ test(`respuesta de Grok por encima de ${MAX_REPLY_LENGTH} se RECHAZA con 502 res
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp()
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -309,7 +310,7 @@ test('error HTTP de Grok se traduce a 502 upstream_error sin detalles', async ()
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp()
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -331,7 +332,7 @@ test('fallo de conexión con Grok se traduce a 502 upstream_error', async () => 
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp()
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -354,7 +355,7 @@ test('timeout real de la llamada a Grok se traduce a 504 upstream_timeout', asyn
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp()
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -380,7 +381,7 @@ test('sin clave configurada: 500 internal_error genérico', async () => {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp()
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -407,7 +408,7 @@ test('el secreto nunca aparece en ninguna respuesta', async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'CF-Connecting-IP': nextIp()
+        'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
       },
       body: JSON.stringify({ message: 'hola' })
     });
@@ -460,7 +461,7 @@ test('no se almacena ninguna conversación entre solicitudes', async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'CF-Connecting-IP': nextIp()
+        'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
       },
       body: JSON.stringify({ message })
     });
@@ -490,7 +491,7 @@ test('el contexto personal no se envía a Grok sin consentimiento', async () => 
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp()
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
     },
     body: JSON.stringify({
       message: 'hola',
@@ -569,4 +570,137 @@ test('con ALLOWED_ORIGINS solo se refleja el origen exacto autorizado', async ()
     headers: { 'Origin': 'https://otro.test' }
   });
   assert.equal(otro.headers.get('Access-Control-Allow-Origin'), null);
+});
+
+// ── ACCESO AL ENDPOINT (A-1) ───────────────────────────────────
+
+test('sin cabecera de token se rechaza con 401 unauthorized', async () => {
+
+  const request = new Request('https://capri-bridge.test/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': nextIp()
+    },
+    body: JSON.stringify({ message: 'hola' })
+  });
+
+  const r = await handleRequest(request, BASE_ENV, {
+    fetch: fakeGrok.ok('x')
+  });
+
+  assert.equal(r.status, 401);
+  assert.equal((await r.json()).error, 'unauthorized');
+});
+
+test('token incorrecto se rechaza con 401 unauthorized', async () => {
+
+  const request = new Request('https://capri-bridge.test/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': nextIp(),
+      'X-Capri-Token': 'token-falso'
+    },
+    body: JSON.stringify({ message: 'hola' })
+  });
+
+  const r = await handleRequest(request, BASE_ENV, {
+    fetch: fakeGrok.ok('x')
+  });
+
+  assert.equal(r.status, 401);
+  assert.equal((await r.json()).error, 'unauthorized');
+});
+
+test('token correcto permite el paso (fail-closed solo si falta APP_TOKEN)', async () => {
+
+  const request = new Request('https://capri-bridge.test/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': nextIp(),
+      'X-Capri-Token': BASE_ENV.APP_TOKEN
+    },
+    body: JSON.stringify({ message: 'hola' })
+  });
+
+  const r = await handleRequest(request, BASE_ENV, {
+    fetch: fakeGrok.ok('ok')
+  });
+
+  assert.equal(r.status, 200);
+});
+
+test('sin APP_TOKEN configurado el endpoint falla cerrado (500)', async () => {
+
+  const env = { ...BASE_ENV };
+  delete env.APP_TOKEN;
+
+  const request = new Request('https://capri-bridge.test/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': nextIp(),
+      'X-Capri-Token': 'lo-que-sea'
+    },
+    body: JSON.stringify({ message: 'hola' })
+  });
+
+  const r = await handleRequest(request, env, { fetch: fakeGrok.ok('x') });
+
+  assert.equal(r.status, 500);
+  assert.equal((await r.json()).error, 'internal_error');
+});
+
+test('el token de acceso nunca aparece en las respuestas', async () => {
+
+  const request = new Request('https://capri-bridge.test/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': nextIp(),
+      'X-Capri-Token': BASE_ENV.APP_TOKEN
+    },
+    body: JSON.stringify({ message: 'hola' })
+  });
+
+  const r = await handleRequest(request, BASE_ENV, {
+    fetch: fakeGrok.httpError(500)
+  });
+
+  const texto = await r.text();
+  assert.ok(!texto.includes(BASE_ENV.APP_TOKEN));
+});
+
+// ── PRESUPUESTO DIARIO DE CONSUMO (A-1) ────────────────────────
+
+test('el presupuesto diario agotado responde 429 budget_exhausted', async () => {
+
+  const { createRequestBudget } = await import('../src/rateLimit.js');
+  const presupuesto = createRequestBudget({ now: () => 1_000 });
+
+  const hacer = () => {
+    const request = new Request('https://capri-bridge.test/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'CF-Connecting-IP': nextIp(),
+        'X-Capri-Token': BASE_ENV.APP_TOKEN
+      },
+      body: JSON.stringify({ message: 'hola' })
+    });
+    return handleRequest(request, { ...BASE_ENV, DAILY_REQUEST_BUDGET: '2' }, {
+      fetch: fakeGrok.ok('ok'),
+      budget: presupuesto
+    });
+  };
+
+  assert.equal((await hacer()).status, 200);
+  assert.equal((await hacer()).status, 200);
+
+  const agotado = await hacer();
+  assert.equal(agotado.status, 429);
+  assert.equal((await agotado.json()).error, 'budget_exhausted');
+  assert.ok(agotado.headers.get('Retry-After') !== null);
 });

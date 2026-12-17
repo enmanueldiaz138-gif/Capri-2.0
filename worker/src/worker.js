@@ -29,9 +29,15 @@ import {
 import { validateRequest } from './validation.js';
 import { buildMessages } from './prompt.js';
 import { callGrok } from './grok.js';
-import { createRateLimiter } from './rateLimit.js';
+import { createRateLimiter, createRequestBudget } from './rateLimit.js';
 
 const DEFAULT_RATE_LIMIT_PER_MINUTE = 30;
+
+/**
+ * Presupuesto diario de llamadas al motor POR AISLANTE (acota el
+ * coste del abuso; no es una cuota global — ver README).
+ */
+const DEFAULT_DAILY_REQUEST_BUDGET = 500;
 
 // Limitador por aislamiento (protección razonable contra abuso;
 // la vida del estado es la del aislante del Worker).
@@ -40,6 +46,31 @@ const rateLimiter = createRateLimiter({
   windowMs: 60_000,
   now: () => Date.now()
 });
+
+// Presupuesto diario de consumo del motor, por aislante.
+const defaultBudget = createRequestBudget({ now: () => Date.now() });
+
+/**
+ * Comparación en tiempo aproximadamente constante de tokens,
+ * vía digest SHA-256 (evita comparaciones que se cortan al
+ * primer carácter distinto).
+ */
+async function tokensMatch(provided, expected) {
+
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(provided)),
+    crypto.subtle.digest('SHA-256', encoder.encode(expected))
+  ]);
+
+  const va = new Uint8Array(a);
+  const vb = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < va.length; i += 1) {
+    diff |= va[i] ^ vb[i];
+  }
+  return diff === 0;
+}
 
 /**
  * Punto de entrada comprobable del Worker.
@@ -52,6 +83,7 @@ const rateLimiter = createRateLimiter({
 export async function handleRequest(request, env, deps = {}) {
 
   const doFetch = deps.fetch ?? ((...args) => globalThis.fetch(...args));
+  const budget = deps.budget ?? defaultBudget;
 
   // Cabeceras CORS por petición (nunca compartidas entre
   // peticiones concurrentes).
@@ -96,6 +128,33 @@ export async function handleRequest(request, env, deps = {}) {
     });
   }
 
+  // ── Acceso al endpoint (A-1, defensa por capas) ──────────────
+  //
+  // La cabecera X-Capri-Token debe coincidir con el secreto del
+  // Worker APP_TOKEN. Esto FRENAL abuso casual y el uso directo
+  // de la URL, pero NO es autenticación fuerte: un token incluido
+  // en la app puede extraerse de ella. Las capas restantes (rate
+  // limit, presupuesto diario, límites de gasto de xAI, WAF al
+  // desplegar) y sus limitaciones están documentadas en README.
+  //
+  // FAIL-CLOSED: sin APP_TOKEN configurado, el endpoint no sirve.
+  const expectedToken = env.APP_TOKEN;
+  const providedToken = request.headers.get('X-Capri-Token');
+
+  if (
+    typeof expectedToken !== 'string' ||
+    expectedToken.length === 0
+  ) {
+    return fail(500, ERROR_CODES.INTERNAL_ERROR);
+  }
+
+  if (
+    providedToken === null ||
+    !(await tokensMatch(providedToken, expectedToken))
+  ) {
+    return fail(401, ERROR_CODES.UNAUTHORIZED);
+  }
+
   // ── Content-Type: application/json ────────────────────────────
   const contentType = request.headers.get('Content-Type') ?? '';
   if (!contentType.toLowerCase().includes('application/json')) {
@@ -126,6 +185,21 @@ export async function handleRequest(request, env, deps = {}) {
   const messages = buildMessages(parsed.value, {
     allowPersonalContext: env.ALLOW_PERSONAL_CONTEXT === 'true'
   });
+
+  // ── Presupuesto diario de consumo del motor ───────────────────
+  //
+  // Acota el coste de la API aunque el tráfico llegue desde muchas
+  // IPs (límite por aislante; ver limitaciones en README).
+  const dailyLimit = parseInt(env.DAILY_REQUEST_BUDGET, 10) > 0
+    ? parseInt(env.DAILY_REQUEST_BUDGET, 10)
+    : DEFAULT_DAILY_REQUEST_BUDGET;
+
+  const spend = budget.consume(dailyLimit);
+  if (!spend.allowed) {
+    return fail(429, ERROR_CODES.BUDGET_EXHAUSTED, null, {
+      'Retry-After': String(spend.retryAfterSeconds)
+    });
+  }
 
   // ── Llamada a Grok y respuesta del contrato ───────────────────
   const result = await callGrok(messages, env, { fetch: doFetch });

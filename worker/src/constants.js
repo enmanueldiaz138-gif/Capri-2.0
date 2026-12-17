@@ -57,9 +57,11 @@ export const MAX_BODY_BYTES = 131072;
 export const ERROR_CODES = Object.freeze({
   BAD_REQUEST: 'bad_request',
   METHOD_NOT_ALLOWED: 'method_not_allowed',
+  UNAUTHORIZED: 'unauthorized',
   UNSUPPORTED_MEDIA_TYPE: 'unsupported_media_type',
   PAYLOAD_TOO_LARGE: 'payload_too_large',
   RATE_LIMITED: 'rate_limited',
+  BUDGET_EXHAUSTED: 'budget_exhausted',
   UPSTREAM_TIMEOUT: 'upstream_timeout',
   UPSTREAM_ERROR: 'upstream_error',
   INVALID_RESPONSE: 'invalid_response',

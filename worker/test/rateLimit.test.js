@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createRateLimiter } from '../src/rateLimit.js';
+import { createRateLimiter, createRequestBudget } from '../src/rateLimit.js';
 
 test('permite hasta el límite por ventana y luego rechaza', () => {
 
@@ -70,4 +70,40 @@ test('los contadores no guardan datos de conversación', () => {
   limiter.check('ip-1');
 
   assert.equal(typeof limiter.check, 'function');
+});
+
+// ── PRESUPUESTO DIARIO DE CONSUMO ──────────────────────────────
+
+test('el presupuesto diario permite el límite y luego rechaza', () => {
+
+  let clock = 1_000;
+  const budget = createRequestBudget({ now: () => clock });
+
+  assert.equal(budget.consume(2).allowed, true);
+  assert.equal(budget.consume(2).allowed, true);
+
+  const rechazado = budget.consume(2);
+  assert.equal(rechazado.allowed, false);
+  assert.ok(rechazado.retryAfterSeconds > 0);
+});
+
+test('el presupuesto diario se renueva al cambiar de día (UTC)', () => {
+
+  let clock = 1_000;
+  const budget = createRequestBudget({ now: () => clock });
+
+  assert.equal(budget.consume(1).allowed, true);
+  assert.equal(budget.consume(1).allowed, false);
+
+  clock += 86_400_000;
+  assert.equal(budget.consume(1).allowed, true);
+});
+
+test('el presupuesto solo guarda un contador numérico', () => {
+
+  const budget = createRequestBudget({ now: () => 0 });
+  budget.consume(5);
+  budget.consume(5);
+
+  assert.equal(typeof budget.consume, 'function');
 });

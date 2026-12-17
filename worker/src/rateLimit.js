@@ -63,3 +63,59 @@ export function createRateLimiter(options) {
     }
   }
 }
+
+/**
+ * Presupuesto de consumo del motor (llamadas a Grok) por ventana
+ * diaria (UTC), en memoria y POR AISLANTE del Worker.
+ *
+ * Acota el coste máximo que puede generar el abuso (incluido el
+ * de IPs distribuidas que eluden el límite por IP). NO es una
+ * cuota global exacta: cada aislante lleva su propio contador y
+ * la plataforma puede crear varios. La cuota global debe acotarse
+ * también con límites de gasto en la cuenta de xAI (ver README).
+ *
+ * Solo se guarda un contador numérico: ninguna conversación,
+ * mensaje, historial ni contexto.
+ *
+ * @param {{now: () => number}} options reloj inyectable.
+ */
+export function createRequestBudget(options) {
+
+  const now = options.now;
+
+  let day = -1;
+  let used = 0;
+
+  return {
+    /**
+     * Consume una unidad del presupuesto del día en curso.
+     *
+     * @param {number} dailyLimit máximo de llamadas por día.
+     * @returns {{allowed: boolean, retryAfterSeconds: number}}
+     */
+    consume(dailyLimit) {
+
+      const current = now();
+      const currentDay = Math.floor(current / 86_400_000);
+
+      if (currentDay !== day) {
+        day = currentDay;
+        used = 0;
+      }
+
+      if (used >= dailyLimit) {
+        const nextDayStart = (currentDay + 1) * 86_400_000;
+        return {
+          allowed: false,
+          retryAfterSeconds: Math.max(
+            1,
+            Math.ceil((nextDayStart - current) / 1000)
+          )
+        };
+      }
+
+      used += 1;
+      return { allowed: true, retryAfterSeconds: 0 };
+    }
+  };
+}

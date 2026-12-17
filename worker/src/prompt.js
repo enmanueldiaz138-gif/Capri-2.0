@@ -20,16 +20,48 @@
  * cosa que no debe ocurrir antes de resolver M-3.
  */
 
-// Secciones personales que la app puede incluir en `context`
+// Cabeceras de sección que la app puede incluir en `context`
 // (formato de core/CapriCore.kt → buildAssistantContext).
-const PERSONAL_SECTION_PREFIXES = [
+//
+// PERSONALES: se excluyen por completo (con todas sus líneas de
+// continuación) cuando ALLOW_PERSONAL_CONTEXT=false.
+export const PERSONAL_SECTION_PREFIXES = [
   'INTERESES ACTIVOS:',
   'EXPERIENCIAS CONFIRMADAS:',
   'APRENDIZAJES DEL USUARIO'
 ];
 
+// SEGURAS: identidad y configuración propia de Capri (no son
+// datos personales del usuario): se envían siempre.
+export const SAFE_SECTION_PREFIXES = [
+  'IDENTIDAD:',
+  'PRINCIPIOS PROTEGIDOS:',
+  'RASGOS:',
+  'ESTILO:',
+  'REGLA DE PERSONALIDAD:',
+  'INTENCIÓN DETECTADA:',
+  'EXPRESIÓN VISUAL:',
+  'LÍMITES:'
+];
+
+const KNOWN_SECTION_PREFIXES = [
+  ...PERSONAL_SECTION_PREFIXES,
+  ...SAFE_SECTION_PREFIXES
+];
+
 /**
- * Filtra las secciones personales del contexto.
+ * Filtra las secciones personales del contexto COMPLETAS, no solo
+ * sus líneas de cabecera: todo lo que va desde una cabecera
+ * personal hasta la siguiente cabecera conocida (o el final) se
+ * elimina, incluidas las líneas de continuación de valores
+ * multilínea (el bypass por saltos de línea queda cerrado).
+ *
+ * Política FAIL-CLOSED: el contenido que no pertenece a ninguna
+ * sección conocida (texto libre antes de la primera cabecera o
+ * fuera de las listas) también se elimina, para que ninguna
+ * información sin clasificar pueda viajar sin consentimiento.
+ * Si la app añade secciones nuevas, deben registrarse aquí (y
+ * clasificarse como personales o seguras) antes de viajar.
  *
  * @param {string} context contexto tal y como lo envía la app.
  * @param {boolean} allowPersonal true solo tras resolver M-3.
@@ -42,15 +74,33 @@ export function filterContext(context, allowPersonal) {
     return context;
   }
 
-  return context
-    .split('\n')
-    .filter((line) => {
-      const trimmed = line.trimStart();
-      return !PERSONAL_SECTION_PREFIXES.some(
+  // 'unknown' = delante de la primera cabecera conocida (se
+  // descarta); 'safe' = dentro de una sección segura (se conserva,
+  // incluidas sus líneas de continuación); 'personal' = dentro de
+  // una sección personal (se descarta entera).
+  let mode = 'unknown';
+
+  const kept = [];
+
+  for (const line of context.split('\n')) {
+
+    const trimmed = line.trimStart();
+    const isKnownHeader = KNOWN_SECTION_PREFIXES.some(
+      (prefix) => trimmed.startsWith(prefix)
+    );
+
+    if (isKnownHeader) {
+      mode = PERSONAL_SECTION_PREFIXES.some(
         (prefix) => trimmed.startsWith(prefix)
-      );
-    })
-    .join('\n');
+      ) ? 'personal' : 'safe';
+    }
+
+    if (mode === 'safe') {
+      kept.push(line);
+    }
+  }
+
+  return kept.join('\n');
 }
 
 /**

@@ -2,11 +2,17 @@
  * CAPRI ↔ GROK BRIDGE — LLAMADA A LA API DE GROK.
  *
  * Se usa el endpoint Chat Completions (POST /v1/chat/completions)
- * porque es STATELESS: no almacena conversaciones ni respuestas en
- * el lado de xAI (la API Responses, en cambio, almacena las
- * respuestas 30 días por defecto, incompatible con la regla
- * "no almacenar"). La llamada siempre transporta todo el diálogo
- * necesario y no persiste nada.
+ * porque es STATELESS: no mantiene continuidad de conversación en
+ * el lado de xAI ni almacena el historial como servicio (la API
+ * Responses, en cambio, guarda las respuestas para retomar
+ * conversaciones, incompatible con la regla "no almacenar").
+ *
+ * IMPORTANTE (retención del proveedor): "stateless" NO significa
+ * que las peticiones nunca se almacenen del lado de xAI. Según la
+ * política documentada de xAI, por defecto las peticiones y
+ * respuestas de la API se conservan cifradas durante 30 días
+ * (auditoría de abuso) salvo que el equipo active Zero Data
+ * Retention (ZDR). Ver worker/README.md §Retención de datos.
  *
  * SEGURIDAD: la clave de Grok viaja solo en la cabecera
  * Authorization hacia api.x.ai. Nunca se devuelve, se registra ni

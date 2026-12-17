@@ -83,7 +83,9 @@ contrato se validan de forma estricta.
 | Método no permitido | `405` | `{"error": "method_not_allowed"}` |
 | Cuerpo excesivo | `413` | `{"error": "payload_too_large"}` |
 | Content-Type incorrecto | `415` | `{"error": "unsupported_media_type"}` |
+| Token de acceso ausente o incorrecto | `401` | `{"error": "unauthorized"}` |
 | Exceso de solicitudes | `429` | `{"error": "rate_limited"}` + `Retry-After` |
+| Presupuesto diario de consumo agotado | `429` | `{"error": "budget_exhausted"}` + `Retry-After` |
 | Timeout de Grok | `504` | `{"error": "upstream_timeout"}` |
 | Error de conexión/HTTP con Grok | `502` | `{"error": "upstream_error"}` |
 | Respuesta de Grok malformada | `502` | `{"error": "invalid_response"}` |
@@ -109,22 +111,58 @@ En todos los casos el cliente local de la app aplicará su
 ### Por qué Chat Completions y no Responses API
 
 La llamada usa `POST https://api.x.ai/v1/chat/completions`
-(OpenAI-compatible). La API `Responses` de xAI **almacena las
-respuestas en el servidor durante 30 días por defecto**
-(`store: true`), incompatible con la regla "no almacenar
-conversaciones, mensajes, historial ni contexto". Chat
-Completions es **stateless** ("no storage — manage history
-yourself"): cada petición transporta lo necesario y no persiste
-nada. Si xAI retirara este endpoint, el punto de migración es
-`src/grok.js` (y debería usarse `store: false`).
+(OpenAI-compatible). Chat Completions es **stateless**: no mantiene
+continuidad de conversación en el lado de xAI ni guarda el
+historial como servicio. La API `Responses`, en cambio, almacena
+las respuestas para retomar conversaciones (`store: true` por
+defecto), incompatible con la regla "no almacenar conversaciones,
+mensajes, historial ni contexto". Si xAI retirara Chat
+Completions, el punto de migración es `src/grok.js` (y debería
+usarse `store: false`).
+
+### Retención de datos de xAI (política del proveedor)
+
+> **"Stateless" NO significa que las peticiones nunca se
+> almacenen del lado del proveedor.**
+
+Según la política documentada de xAI (FAQ de seguridad de la API
+y Términos Enterprise):
+
+- **Por defecto, las peticiones y respuestas de la API se
+  conservan cifradas en los servidores de xAI durante 30 días**
+  (auditoría de abuso o uso indebido) y se eliminan automáticamente
+  después. xAI declara que **no entrena modelos con esos datos**
+  salvo permiso expreso del cliente.
+- **Zero Data Retention (ZDR)**: ajuste a nivel de equipo en la
+  consola de Grok (Team Settings). Con ZDR activo, las entradas y
+  salidas del modelo no se persisten en disco y la retención de 30
+  días no se aplica. xAI devuelve la cabecera de respuesta
+  `x-zero-data-retention: true|false` para poder **verificar** el
+  estado real. ZDR desactiva funcionalidades que dependen de
+  almacenamiento (Responses con estado, Files/Collections, Batch,
+  completados diferidos, historial de voz): **Chat Completions es
+  compatible con ZDR**.
+- **Este repositorio NO puede afirmar que ZDR esté activo**: es un
+  ajuste de la cuenta de xAI, no del código. La verificación
+  obligatoria está en el procedimiento de despliegue (§5): activar
+  ZDR si las exigencias de privacidad lo requieren y confirmar la
+  cabecera en la prueba de humo.
+- Sin ZDR, los términos enterprise además prevén el uso de datos
+  agregados o desidentificados derivados del servicio.
+
+Por tanto, los mensajes que la app envíe **serán procesados por un
+tercero (xAI) con la retención arriba indicada**. Esto debe
+reflejarse en el aviso de privacidad de la aplicación (Etapa 5) y
+compatible con el consentimiento pendiente de M-3.
 
 ## 3. Seguridad y privacidad
 
 - **Credenciales:** la clave de Grok SOLO existe como secreto del
-  Worker (`GROK_API_KEY`, `npx wrangler secret put GROK_API_KEY`).
-  Prohibido: archivos del repositorio, APK, BuildConfig, GitHub
-  Actions, logs o mensajes de error. La clave viaja únicamente en
-  la cabecera `Authorization` hacia `api.x.ai` y **nunca** aparece
+  Worker (`GROK_API_KEY`, `npx wrangler secret put GROK_API_KEY`);
+  igual el token de acceso del endpoint (`APP_TOKEN`). Prohibido:
+  archivos del repositorio, APK, BuildConfig, GitHub Actions,
+  logs o mensajes de error. La clave viaja únicamente en la
+  cabecera `Authorization` hacia `api.x.ai` y **nunca** aparece
   en respuestas (verificado por pruebas).
 - **Sin almacenamiento:** el Worker es petición→respuesta. No hay
   KV, Durable Objects ni base de datos. El único estado interno
@@ -145,10 +183,33 @@ nada. Si xAI retirara este endpoint, el punto de migración es
 - **CORS:** desactivado por defecto (el consumo previsto es la app
   Android nativa). `ALLOWED_ORIGINS` acepta una lista **exacta**
   de orígenes web; nunca `*`. No se inventan dominios.
-- **Abuso:** límite de solicitudes por IP en memoria (30/min por
-  defecto) + límites estrictos de tamaño. Protección razonable;
-  una cuota global exacta requeriría recursos de Cloudflare que
-  exigen autorización adicional.
+- **Abuso y acceso:** defensa por capas detallada abajo.
+
+### Protección del endpoint: capas y limitaciones
+
+Ningún mecanismo aislado es suficiente; el Worker aplica capas y
+documenta **honestamente** lo que cada una protege y lo que no:
+
+| Capa | Qué hace | Limitaciones (reales) |
+|---|---|---|
+| 0. No desplegado | El endpoint no existe públicamente hasta autorización | — |
+| 1. `X-Capri-Token` (secreto del Worker `APP_TOKEN`) | Rechaza (401) quien no presente el token de la app; comparación vía digest SHA-256; **fail-closed** si `APP_TOKEN` no está configurado (500) | **NO es autenticación fuerte**: el token irá en la app Android y puede extraerse de ella. Frena uso casual, escáneres y el uso directo de la URL; no frena a quien extraiga el token. Rotarlo exige actualizar la app |
+| 2. Rate limit por IP (30/min, en memoria) | Acota la tasa por cliente | Por aislante (no global); se reinicia al reciclar aislantes; detrás de NAT varias personas comparten cuota; IPs distribuidas lo eluden |
+| 3. Presupuesto diario de llamadas al motor (500/día por aislante, `DAILY_REQUEST_BUDGET`) | Acota el **coste** máximo de la API por aislante, incluso con IPs distribuidas | No es cuota global exacta: cada aislante cuenta por separado |
+| 4. Límites de tamaño y validación estricta | Imposibilita cuerpos o campos abusivos | (Ver §2) |
+| 5. Límites de gasto y alcance de la clave en **xAI** (consola: créditos, `api-key:endpoint:chat`, modelo restringido, rotación) | Techo real de dinero y de superficie de la clave | Requiere configuración en la cuenta (al desplegar) |
+| 6. **Cloudflare** WAF / Rate Limiting / alertas de abuso (al desplegar) | Reglas por geo/ASN, cuotas distribuidas, notificaciones | Requiere configuración en la cuenta (al desplegar); no se configura en este repositorio |
+
+**CORS no forma parte de esta protección**: solo afecta a
+navegadores y no autentica a nadie; su configuración (vacía por
+defecto) evita usos web no deseados, no sustituye al token.
+
+**Opciones futuras (no implementadas, con sus propios límites):**
+tokens por usuario con validación en servidor (requiere backend de
+identidad), *certificate pinning* en la app (Etapa 3+), o
+attestación de integridad (Play Integrity, con limitaciones
+propias). Cualquier promesa de "autenticación total" desde el APK
+sería falsa: un cliente distribuido siempre puede ser analizado.
 
 ### Consentimiento (auditoría M-3, pendiente)
 
@@ -196,25 +257,51 @@ npm install --no-save wrangler
 # 2. Autenticarse con Cloudflare (una sola vez)
 npx wrangler login
 
-# 3. Configurar la clave de Grok SOLO como secreto del Worker
-#    (la clave se crea en console.x.ai → API Keys; se pega de
-#    forma interactiva: nunca se escribe en archivos ni en shell
-#    con historial visible)
-npx wrangler secret put GROK_API_KEY
+# 3. Configurar los secretos SOLO como secretos del Worker
+#    (nunca en archivos, shell con historial, repositorio ni CI)
+npx wrangler secret put GROK_API_KEY   # clave creada en console.x.ai
+npx wrangler secret put APP_TOKEN      # token de acceso de la app
 
-# 4. Revisar wrangler.toml (variables no sensibles):
+# 4. Endurecer la cuenta de xAI (límites reales de coste):
+#    - Límite de gasto / créditos en console.x.ai → Billing
+#    - Clave con alcance mínimo: endpoint chat + modelo concreto
+#    - Plan de rotación de claves
+
+# 5. PRIVACIDAD — verificar la retención en la cuenta de xAI
+#    (NO asumir nada sobre el código):
+#    - Decidir si se activa Zero Data Retention (ZDR) en
+#      Team Settings de la consola de Grok (recuerda: desactiva
+#      Responses con estado, Files/Collections, Batch y deferred)
+#    - En la prueba de humo (paso 7), capturar la cabecera
+#      `x-zero-data-retention` de la respuesta y comprobar que
+#      refleja el estado decidido. NO declarar ZDR activo sin
+#      esta verificación real.
+
+# 6. Revisar wrangler.toml (variables no sensibles):
 #    - GROK_API_URL / GROK_MODEL / GROK_TIMEOUT_MS / GROK_MAX_TOKENS
+#    - DAILY_REQUEST_BUDGET (presupuesto diario por aislante)
 #    - ALLOWED_ORIGINS (vacío para app nativa)
 #    - ALLOW_PERSONAL_CONTEXT = "false" (hasta resolver M-3)
 
-# 5. Desplegar (produce una URL https://...workers.dev)
+# 7. Desplegar (produce una URL https://...workers.dev)
 npx wrangler deploy
 
-# 6. Verificación manual (sin exponer secretos)
+# 8. Verificación manual (sin exponer secretos)
+#    Sin token → debe devolver 401 unauthorized:
 curl -s -X POST "https://<tu-worker>.workers.dev/" \
   -H "Content-Type: application/json" \
+  -d '{"message":"hola"}'
+#    Con token → {"text":"..."} y COMPROBAR la cabecera
+#    x-zero-data-retention (paso 5):
+curl -s -i -X POST "https://<tu-worker>.workers.dev/" \
+  -H "Content-Type: application/json" \
+  -H "X-Capri-Token: <APP_TOKEN>" \
   -d '{"message":"responde solo: ok"}'
-# → {"text":"ok"} (o similar)
+# → {"text":"ok"} + cabecera x-zero-data-retention: true|false
+
+# 9. Configuración adicional recomendada en el panel de
+#    Cloudflare (autorización aparte): reglas WAF / Rate
+#    Limiting por geo-ASN y alertas de abuso.
 ```
 
 Configuración recomendada posterior (con autorización):
