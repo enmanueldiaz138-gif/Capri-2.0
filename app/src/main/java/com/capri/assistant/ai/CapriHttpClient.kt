@@ -7,6 +7,7 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Cliente HTTP Android del puente Cloudflare Worker (Etapa 3).
@@ -73,6 +74,35 @@ class CapriHttpClient(
     private val lock = Any()
     private val activeCalls = mutableListOf<Call>()
 
+    /**
+     * Contador de cancelaciones: toda llamada lo captura al
+     * empezar y lo re-verifica antes de transmitir. Si aumentó
+     * (hubo un cancelPending), la solicitud se aborta SIN
+     * transmitir nada. Cierra el hueco entre el registro de la
+     * llamada y el envío.
+     */
+    private val cancelCount = AtomicInteger(0)
+
+    /**
+     * Guardia de transmisión (consentimiento externo). Se invoca
+     * al inicio de [ask], ANTES de abrir la conexión, y su
+     * comprobación + marca de "solicitud iniciada" es atómica
+     * respecto de la revocación. Si lanza
+     * [CancellationException], no se transmite nada.
+     *
+     * Solo lo asigna [ConsentGatedClient]; en su ausencia no hay
+     * guardia.
+     */
+    @Volatile
+    internal var sendGuard: (() -> Unit)? = null
+
+    // Costuras de PRUEBA (solo tests): pausas deterministas para
+    // reproducir carreras de revocación. Nunca se asignan en
+    // producción.
+    internal var testHookAfterGuard: (() -> Unit)? = null
+    internal var testHookAfterRegister: (() -> Unit)? = null
+    internal var testHookDuringWrite: (() -> Unit)? = null
+
     /** Llamada HTTP en vuelo, para poder cancelarla. */
     private class Call(val connection: HttpURLConnection) {
         @Volatile
@@ -85,7 +115,27 @@ class CapriHttpClient(
         val payload = CapriAiJson.encodeRequest(request).toByteArray(Charsets.UTF_8)
         var call: Call? = null
         try {
+            // El contador de cancelaciones se captura AL INICIO:
+            // cualquier cancelPending() posterior (incluida una
+            // revocación de consentimiento) se detecta por la
+            // diferencia, incluso si llega antes del registro.
+            val cancelsAtEntry = cancelCount.get()
+
+            // Punto atómico del consentimiento: marca la solicitud
+            // como iniciada y la aborta si hubo revocación.
+            sendGuard?.invoke()
+            testHookAfterGuard?.invoke()
+
             call = openCall(payload.size)
+            testHookAfterRegister?.invoke()
+
+            if (cancelCount.get() != cancelsAtEntry || call.cancelled) {
+                // Cancelación entre la marca y el envío: no se
+                // transmite NADA.
+                call.cancelled = true
+                throw CancellationException("Solicitud cancelada antes de transmitir")
+            }
+
             writePayload(call, payload)
             return readOutcome(call)
         } catch (cancelled: CancellationException) {
@@ -123,9 +173,12 @@ class CapriHttpClient(
     /**
      * Cancela las solicitudes en vuelo. Las llamadas a [ask]
      * correspondientes terminan con
-     * [java.util.concurrent.CancellationException].
+     * [java.util.concurrent.CancellationException], y toda
+     * llamada que aún no haya transmitido se aborta sin enviar
+     * nada (ver [cancelCount]).
      */
     fun cancelPending() {
+        cancelCount.incrementAndGet()
         val calls = synchronized(lock) { activeCalls.toList() }
         for (call in calls) {
             call.cancelled = true
@@ -156,7 +209,18 @@ class CapriHttpClient(
     }
 
     private fun writePayload(call: Call, payload: ByteArray) {
-        call.connection.outputStream.use { out -> out.write(payload) }
+        val duringWrite = testHookDuringWrite
+        call.connection.outputStream.use { out ->
+            if (duringWrite == null) {
+                out.write(payload)
+            } else {
+                // Costura de prueba: pausa a mitad del envío.
+                val mitad = (payload.size / 2).coerceAtLeast(1)
+                out.write(payload, 0, mitad)
+                duringWrite()
+                out.write(payload, mitad, payload.size - mitad)
+            }
+        }
     }
 
     private fun readOutcome(call: Call): AiResult {

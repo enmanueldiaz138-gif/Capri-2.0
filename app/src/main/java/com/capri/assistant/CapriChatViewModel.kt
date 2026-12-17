@@ -121,9 +121,12 @@ class CapriChatViewModel(
      * Sin consentimiento explícito, ninguna solicitud sale del
      * dispositivo y todo se genera con el motor local.
      */
-    private val aiClient: CapriAiClient? = rawClient?.let { raw ->
-        ConsentGatedClient(delegate = raw) { externalConsent.value }
+    private val aiClient: ConsentGatedClient? = rawClient?.let { raw ->
+        ConsentGatedClient(delegate = raw)
     }
+
+    /** Hay cliente externo disponible (endpoint configurado o inyectado). */
+    val externalAvailable: Boolean = rawClient != null
 
     val core = CapriCore(aiClient = aiClient)
 
@@ -264,7 +267,7 @@ class CapriChatViewModel(
         if (!externalEngineReady()) {
             return base
         }
-        val motivo = when (val outcome = (aiClient as? ConsentGatedClient)?.lastOutcome) {
+        val motivo = when (val outcome = aiClient?.lastOutcome) {
             ExternalOutcome.Timeout -> "sin respuesta a tiempo"
             ExternalOutcome.NetworkError -> "error de conexión"
             is ExternalOutcome.HttpError ->
@@ -292,6 +295,7 @@ class CapriChatViewModel(
      */
     fun grantExternalConsent() {
         externalConsent.value = true
+        aiClient?.grant()
         refreshEngine()
         status.value = if (rawClient != null) {
             "Motor externo autorizado. Motor activo: GROK."
@@ -307,6 +311,7 @@ class CapriChatViewModel(
      */
     fun revokeExternalConsent() {
         externalConsent.value = false
+        aiClient?.revoke()
         supersedePending()
         refreshEngine()
         status.value = "Motor externo revocado. Usando motor local."

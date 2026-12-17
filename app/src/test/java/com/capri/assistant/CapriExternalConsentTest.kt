@@ -384,8 +384,7 @@ class CapriExternalConsentTest {
     @Test
     fun elDecoradorDeConsentimientoBloqueaSinAutorizar() {
         val interno = ScriptedClient(AiResult.Success("ok"))
-        var autorizado = false
-        val gated = ConsentGatedClient(interno) { autorizado }
+        val gated = ConsentGatedClient(interno)
 
         // Sin consentimiento: bloqueado, sin llegar al cliente.
         val bloqueado = gated.ask(AiRequest(message = "hola"))
@@ -394,11 +393,32 @@ class CapriExternalConsentTest {
         assertTrue(gated.lastOutcome is ExternalOutcome.Blocked)
 
         // Con consentimiento: pasa al cliente.
-        autorizado = true
+        gated.grant()
         val permitido = gated.ask(AiRequest(message = "hola"))
         assertTrue(permitido is AiResult.Success)
         assertEquals(1, interno.requests.size)
         assertTrue(gated.lastOutcome is ExternalOutcome.Success)
+
+        // Tras revocar: vuelve a estar bloqueado.
+        gated.revoke()
+        val trasRevocar = gated.ask(AiRequest(message = "hola"))
+        assertTrue(trasRevocar is AiResult.InvalidResponse)
+        assertEquals(1, interno.requests.size)
+    }
+
+    @Test
+    fun sinEndpointLaInterfazNoOfreceElMotorExterno() {
+        // Sin endpoint configurado no hay motor externo que
+        // autorizar: la interfaz no debe dar a entender que Grok
+        // esté disponible.
+        val sinEndpoint = CapriChatViewModel(executor = direct)
+        assertFalse(sinEndpoint.externalAvailable)
+
+        val conCliente = CapriChatViewModel(
+            aiClientOverride = ScriptedClient(AiResult.Success("ok")),
+            executor = direct
+        )
+        assertTrue(conCliente.externalAvailable)
     }
 
     // ---------------------------------------------------------------

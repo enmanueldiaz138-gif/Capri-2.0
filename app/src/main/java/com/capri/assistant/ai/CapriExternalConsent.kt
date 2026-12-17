@@ -1,5 +1,7 @@
 package com.capri.assistant.ai
 
+import java.util.concurrent.CancellationException
+
 /**
  * CONSENTIMIENTO EXPLÍCITO PARA EL MOTOR EXTERNO (Etapa 5).
  *
@@ -79,29 +81,104 @@ sealed class ExternalOutcome {
 
 /**
  * Decorador de [CapriAiClient] que impone el consentimiento
- * externo: mientras [isGranted] no sea true, NINGUNA petición
- * llega al cliente decorado (se devuelve [AiResult.InvalidResponse],
- * que el núcleo traduce a fallback local honesto).
+ * externo: mientras no haya consentimiento explícito, NINGUNA
+ * petición llega al cliente decorado (se devuelve
+ * [AiResult.InvalidResponse], que el núcleo traduce a fallback
+ * local honesto).
+ *
+ * SINCRONIZACIÓN ANTE REVOCACIÓN: la comprobación del
+ * consentimiento y la marca de "solicitud iniciada" forman un
+ * único paso crítico bajo el mismo lock ([markTransmission]),
+ * que [CapriHttpClient] ejecuta al inicio de `ask()`, antes de
+ * abrir la conexión. Así:
+ *
+ * - Si la revocación llega ANTES de la marca, la solicitud se
+ *   aborta sin transmitir nada ([CancellationException]).
+ * - Si llega DESPUÉS, la solicitud ya estaba iniciada y se
+ *   cancela por los medios disponibles (cancelPending() +
+ *   comprobación del contador de cancelaciones antes de
+ *   escribir).
+ * - Una solicitud cancelada jamás se publica como respuesta (la
+ *   cancelación no se convierte en error de red ni en fallback
+ *   engañoso).
+ * - Toda solicitud nueva tras la revocación se bloquea aquí.
  *
  * También registra el [lastOutcome] genérico de cada llamada
  * para que la interfaz pueda mostrar el estado sin exponer datos
  * sensibles.
  */
 class ConsentGatedClient(
-    private val delegate: CapriAiClient,
-    private val isGranted: () -> Boolean
+    private val delegate: CapriAiClient
 ) : CapriAiClient {
+
+    private val lock = Any()
+    private var granted = false
+    private var epoch = 0L
+
+    /** Boleto de la llamada actual, por hilo de ejecución. */
+    private val ticket = ThreadLocal<Long>()
 
     @Volatile
     var lastOutcome: ExternalOutcome = ExternalOutcome.None
         private set
 
-    override fun ask(request: AiRequest): AiResult {
-        if (!isGranted()) {
-            lastOutcome = ExternalOutcome.Blocked
-            return AiResult.InvalidResponse
+    init {
+        if (delegate is CapriHttpClient) {
+            // El guardia vive en la capa de transmisión para que
+            // la comprobación sea atómica frente a la revocación.
+            delegate.sendGuard = { markTransmission() }
         }
-        val result = delegate.ask(request)
+    }
+
+    /** Autoriza el uso del motor externo (tras el aviso previo). */
+    fun grant() {
+        synchronized(lock) { granted = true }
+    }
+
+    /**
+     * Revoca el consentimiento: impide que comiencen nuevas
+     * transmisiones y cancela las que estén en vuelo.
+     */
+    fun revoke() {
+        synchronized(lock) {
+            granted = false
+            epoch++
+        }
+        if (delegate is CapriHttpClient) {
+            delegate.cancelPending()
+        }
+    }
+
+    fun isGranted(): Boolean = synchronized(lock) { granted }
+
+    override fun ask(request: AiRequest): AiResult {
+        val currentTicket = synchronized(lock) {
+            if (!granted) {
+                lastOutcome = ExternalOutcome.Blocked
+                return AiResult.InvalidResponse
+            }
+            epoch
+        }
+        ticket.set(currentTicket)
+        val result = try {
+            when (delegate) {
+                is CapriHttpClient ->
+                    // sendGuard (markTransmission) se ejecuta
+                    // dentro de ask(), antes de la conexión.
+                    delegate.ask(request)
+                else -> {
+                    // Delegados sin capa de transmisión (pruebas):
+                    // comprobación inmediata antes de delegar.
+                    if (isRevoked(currentTicket)) {
+                        lastOutcome = ExternalOutcome.Blocked
+                        return AiResult.InvalidResponse
+                    }
+                    delegate.ask(request)
+                }
+            }
+        } finally {
+            ticket.remove()
+        }
         lastOutcome = when (result) {
             is AiResult.Success -> ExternalOutcome.Success
             AiResult.Timeout -> ExternalOutcome.Timeout
@@ -111,4 +188,22 @@ class ConsentGatedClient(
         }
         return result
     }
+
+    /**
+     * Punto CRÍTICO de la sincronización: comprueba el
+     * consentimiento y marca la solicitud como iniciada en un
+     * solo paso. Si la revocación llegó primero, se aborta sin
+     * transmitir nada.
+     */
+    private fun markTransmission() {
+        val currentTicket = ticket.get()
+        synchronized(lock) {
+            if (!granted || epoch != currentTicket) {
+                throw CancellationException("Consentimiento externo revocado")
+            }
+        }
+    }
+
+    private fun isRevoked(currentTicket: Long): Boolean =
+        synchronized(lock) { !granted || epoch != currentTicket }
 }

@@ -167,6 +167,7 @@ private fun CapriScreen(viewModel: CapriChatViewModel) {
             engine = engine,
             waiting = waiting,
             consent = consent,
+            available = viewModel.externalAvailable,
             onGrant = { viewModel.grantExternalConsent() },
             onRevoke = { viewModel.revokeExternalConsent() }
         )
@@ -316,6 +317,7 @@ private fun EngineConsentPanel(
     engine: CapriEngine,
     waiting: Boolean,
     consent: Boolean,
+    available: Boolean,
     onGrant: () -> Unit,
     onRevoke: () -> Unit
 ) {
@@ -361,15 +363,23 @@ private fun EngineConsentPanel(
 
         Spacer(Modifier.height(6.dp))
 
-        if (consent) {
-            OutlinedButton(
+        when {
+            !available -> Text(
+                // Sin endpoint no hay nada que autorizar: la
+                // interfaz no debe dar a entender que Grok esté
+                // disponible.
+                text = "Motor externo no configurado (sin endpoint). " +
+                    "Solo motor local.",
+                color = CapriDim,
+                fontSize = 11.sp
+            )
+            consent -> OutlinedButton(
                 onClick = onRevoke,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("REVOCAR MOTOR EXTERNO", color = CapriMagenta, fontSize = 12.sp)
             }
-        } else {
-            ExternalConsentFlow(onGrant = onGrant)
+            else -> ExternalConsentFlow(onGrant = onGrant)
         }
     }
 }
