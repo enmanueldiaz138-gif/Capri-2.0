@@ -106,6 +106,11 @@ class CapriHttpClient(
         } catch (unexpected: Exception) {
             // Política de tolerancia a fallos: jamás excepciones
             // hacia el llamador por un problema de red o servidor.
+            // Si la llamada estaba cancelada, cualquier excepción
+            // posterior es la consecuencia de la cancelación.
+            if (call?.cancelled == true || Thread.currentThread().isInterrupted) {
+                throw CancellationException("Solicitud cancelada")
+            }
             return AiResult.InvalidResponse
         } finally {
             call?.let {

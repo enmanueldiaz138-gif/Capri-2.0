@@ -9,6 +9,7 @@ import com.capri.assistant.interests.CapriInterests
 import com.capri.assistant.learning.CapriLearning
 import com.capri.assistant.learning.LearningSubject
 import org.junit.After
+import java.util.concurrent.Executor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -27,7 +28,8 @@ class CapriChatViewModelTest {
     @Before
     fun preparar() {
         limpiar()
-        viewModel = CapriChatViewModel()
+        // Ejecutor directo: comportamiento síncrono determinista.
+        viewModel = CapriChatViewModel(executor = Executor { it.run() })
     }
 
     @After
