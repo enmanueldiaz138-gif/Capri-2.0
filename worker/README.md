@@ -218,11 +218,16 @@ de cada dato.** Por defecto (`ALLOW_PERSONAL_CONTEXT = "false"`)
 las secciones del contexto con información personal del usuario —
 `INTERESES ACTIVOS`, `EXPERIENCIAS CONFIRMADAS`,
 `APRENDIZAJES DEL USUARIO` — **se eliminan antes de enviar nada a
-Grok**, aunque la app las incluya. Solo viajan con
-`ALLOW_PERSONAL_CONTEXT = "true"`, cosa que **no debe activarse
-antes de resolver M-3** (consentimiento explícito por dato). La
-identidad, rasgos, estilo y límites de Capri (que no son datos
-personales del usuario) siempre viajan. El contexto no se
+Grok**, aunque la app las incluya. El filtro corta **desde la
+primera sección personal hasta el final del contexto** (A2-1):
+tampoco viajan sus líneas de continuación multilínea ni nada de lo
+que venga después, de modo que el contenido del usuario no puede
+introducir cabeceras falsas para reactivar el envío. Solo viajan
+con `ALLOW_PERSONAL_CONTEXT = "true"`, cosa que **no debe
+activarse antes de resolver M-3** (consentimiento explícito por
+dato). La identidad, rasgos, estilo y límites de Capri (que no son
+datos personales del usuario, y que la app escribe antes de las
+secciones personales) siempre viajan. El contexto no se
 almacena ni se usa para otros fines: solo alimenta el prompt de
 la petición en curso.
 

@@ -50,11 +50,17 @@ const KNOWN_SECTION_PREFIXES = [
 ];
 
 /**
- * Filtra las secciones personales del contexto COMPLETAS, no solo
- * sus líneas de cabecera: todo lo que va desde una cabecera
- * personal hasta la siguiente cabecera conocida (o el final) se
- * elimina, incluidas las líneas de continuación de valores
- * multilínea (el bypass por saltos de línea queda cerrado).
+ * Filtra las secciones personales del contexto.
+ *
+ * Regla A2-1: al encontrar la PRIMERA cabecera personal se
+ * descarta esa sección y ABSOLUTAMENTE TODO el contenido
+ * posterior, sin excepción. El modo seguro nunca se reactiva
+ * después de una sección personal: el contenido controlado por el
+ * usuario (que llega a las secciones personales con saltos de
+ * línea) no puede introducir cabeceras falsas para alterar la
+ * clasificación y sacar datos por detrás. Como en
+ * buildAssistantContext las secciones personales se escriben al
+ * FINAL, todas las seguras anteriores se conservan completas.
  *
  * Política FAIL-CLOSED: el contenido que no pertenece a ninguna
  * sección conocida (texto libre antes de la primera cabecera o
@@ -76,8 +82,7 @@ export function filterContext(context, allowPersonal) {
 
   // 'unknown' = delante de la primera cabecera conocida (se
   // descarta); 'safe' = dentro de una sección segura (se conserva,
-  // incluidas sus líneas de continuación); 'personal' = dentro de
-  // una sección personal (se descarta entera).
+  // incluidas sus líneas de continuación).
   let mode = 'unknown';
 
   const kept = [];
@@ -85,14 +90,18 @@ export function filterContext(context, allowPersonal) {
   for (const line of context.split('\n')) {
 
     const trimmed = line.trimStart();
-    const isKnownHeader = KNOWN_SECTION_PREFIXES.some(
-      (prefix) => trimmed.startsWith(prefix)
-    );
 
-    if (isKnownHeader) {
-      mode = PERSONAL_SECTION_PREFIXES.some(
-        (prefix) => trimmed.startsWith(prefix)
-      ) ? 'personal' : 'safe';
+    // A2-1: corte total desde la primera cabecera personal.
+    if (PERSONAL_SECTION_PREFIXES.some(
+      (prefix) => trimmed.startsWith(prefix)
+    )) {
+      break;
+    }
+
+    if (KNOWN_SECTION_PREFIXES.some(
+      (prefix) => trimmed.startsWith(prefix)
+    )) {
+      mode = 'safe';
     }
 
     if (mode === 'safe') {
