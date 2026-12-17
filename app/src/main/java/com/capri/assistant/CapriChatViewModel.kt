@@ -4,6 +4,7 @@ package com.capri.assistant
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
+import com.capri.assistant.ai.CapriReplyOrigin
 import com.capri.assistant.core.CapriCore
 import com.capri.assistant.expression.CapriExpressionState
 import java.util.UUID
@@ -24,7 +25,13 @@ data class ChatMessage(
     val author: ChatAuthor,
     val text: String,
     val mood: CapriMood? = null,
-    val expression: CapriExpressionState? = null
+    val expression: CapriExpressionState? = null,
+    /**
+     * Origen real de la respuesta: la aplicación puede distinguir
+     * en todo momento el motor local del motor externo. Un fallback
+     * local jamás aparece como respuesta del motor externo.
+     */
+    val origin: CapriReplyOrigin? = null
 )
 
 /**
@@ -91,7 +98,8 @@ class CapriChatViewModel : ViewModel() {
                 author = ChatAuthor.CAPRI,
                 text = turn.replyText,
                 mood = turn.mood,
-                expression = turn.expression
+                expression = turn.expression,
+                origin = turn.origin
             )
         )
 

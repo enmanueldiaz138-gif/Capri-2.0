@@ -5,6 +5,10 @@ import java.util.UUID
 
 import com.capri.assistant.CapriMood
 import com.capri.assistant.CapriPersonality as CapriVoice
+import com.capri.assistant.ai.AiRequest
+import com.capri.assistant.ai.AiResult
+import com.capri.assistant.ai.CapriAiClient
+import com.capri.assistant.ai.CapriReplyOrigin
 import com.capri.assistant.values.CapriValues
 import com.capri.assistant.personality.CapriPersonality
 import com.capri.assistant.reasoning.CapriReasoning
@@ -33,13 +37,21 @@ import com.capri.assistant.context.CapriContextEntry
 import com.capri.assistant.context.ContextType
 
 /**
- * CAPRI CORE 2.1
+ * CAPRI CORE 2.2
  *
  * Núcleo coordinador de los módulos de CAPRI.
  *
  * Centraliza el acceso a identidad, personalidad,
  * razonamiento, contexto, intereses, aprendizaje,
  * experiencias, iniciativa y actividades.
+ *
+ * Motor de inteligencia externo (Etapa 1: solo contratos):
+ * [aiClient] se inyecta por dependencia y está DESACTIVADO
+ * por defecto. Sin cliente, todo se genera con el motor local.
+ * Con cliente, el texto puede provenir del motor externo, pero
+ * el ánimo, la expresión, la seguridad y la autorización de
+ * acciones siguen siendo siempre decisiones locales, y cada
+ * respuesta indica su origen real ([CapriReplyOrigin]).
  *
  * No ejecuta tareas de fondo por sí mismo.
  * No aprende ni guarda experiencias automáticamente.
@@ -89,10 +101,22 @@ data class CapriTurn(
     val expression: CapriExpressionState,
     val reasoning: CapriAnalysis,
     val observation: ConversationObservation?,
-    val contextEntry: CapriContextEntry?
+    val contextEntry: CapriContextEntry?,
+    /**
+     * Origen real del texto de la respuesta.
+     * Un fallback local jamás se etiqueta como AI_ENGINE.
+     */
+    val origin: CapriReplyOrigin = CapriReplyOrigin.LOCAL_ENGINE
 )
 
-class CapriCore {
+class CapriCore(
+    /**
+     * Motor de inteligencia externo opcional.
+     * DESACTIVADO por defecto (null): la conexión real se
+     * inyectará en una etapa posterior (futuro Grok vía Worker).
+     */
+    private val aiClient: CapriAiClient? = null
+) {
 
     // IDENTIDAD
 
@@ -245,10 +269,15 @@ class CapriCore {
      * Procesa un mensaje de extremo a extremo:
      * 1. El núcleo analiza (razonamiento, observación, contexto)
      *    y propone la expresión visual.
-     * 2. La personalidad de CAPRI genera la respuesta con su voz.
-     * 3. El núcleo reconcilia la expresión final: el estado de
+     * 2. La personalidad de CAPRI genera su respuesta local
+     *    (ánimo + texto de respaldo con su voz).
+     * 3. Si hay un motor de inteligencia inyectado, su texto
+     *    sustituye al local; ante cualquier fallo se usa el
+     *    respaldo local, etiquetado con su origen real.
+     * 4. El núcleo reconcilia la expresión final: el estado de
      *    ánimo de la personalidad manda cuando es emocional; si es
-     *    NORMAL, decide el análisis.
+     *    NORMAL, decide el análisis. Ánimo, expresión, seguridad
+     *    y acciones SIEMPRE son decisiones locales.
      *
      * Devuelve UNA sola respuesta ([CapriTurn]): no existen dos
      * generaciones independientes que puedan contradecirse.
@@ -262,30 +291,84 @@ class CapriCore {
         val result =
             processIncomingMessage(message, messageId) ?: return null
 
-        // La voz de la personalidad (rasgos y estilo propios de CAPRI).
+        // La voz de la personalidad (rasgos y estilo propios de CAPRI):
+        // fuente del ánimo y del texto de respaldo local.
         val reply = CapriVoice.respond(message)
 
-        // Expresión final reconciliada por el núcleo.
+        // Expresión final reconciliada por el núcleo (control local).
         val finalExpression =
             reconcileExpression(result.expression, reply.mood)
+
+        // Motor de inteligencia externo (desactivado si no hay
+        // cliente inyectado). Fallback honesto: sin texto externo
+        // válido, la respuesta es local y así se etiqueta.
+        val aiText = requestAiText(message, result)
+
+        val replyText = aiText ?: reply.text
 
         // La respuesta de CAPRI queda en el contexto temporal.
         registerContext(
             id = UUID.randomUUID().toString(),
-            content = reply.text,
+            content = replyText,
             type = ContextType.CAPRI_RESPONSE,
             importance = 4
         )
 
         return CapriTurn(
             messageId = result.messageId,
-            replyText = reply.text,
+            replyText = replyText,
             mood = reply.mood,
             expression = finalExpression,
             reasoning = result.reasoning,
             observation = result.observation,
-            contextEntry = result.contextEntry
+            contextEntry = result.contextEntry,
+            origin = if (aiText != null) {
+                CapriReplyOrigin.AI_ENGINE
+            } else {
+                CapriReplyOrigin.LOCAL_ENGINE
+            }
         )
+    }
+
+    /**
+     * Consulta al motor de inteligencia externo, si está inyectado.
+     *
+     * DESACTIVADO por defecto: sin cliente, siempre devuelve null
+     * y la respuesta se genera con el motor local de Capri.
+     *
+     * Cualquier fallo — timeout, red, HTTP, respuesta inválida o
+     * excepción del cliente — cae al respaldo local, que NUNCA se
+     * etiqueta como respuesta del motor externo.
+     */
+    private fun requestAiText(
+        message: String,
+        result: CapriConversationResult
+    ): String? {
+
+        val client = aiClient ?: return null
+
+        return try {
+            val aiResult = client.ask(
+                AiRequest(
+                    message = message,
+                    context = buildAssistantContext(result)
+                )
+            )
+
+            when (aiResult) {
+                is AiResult.Success ->
+                    aiResult.text.trim().takeIf { it.isNotBlank() }
+
+                is AiResult.Timeout,
+                is AiResult.NetworkError,
+                is AiResult.HttpError,
+                is AiResult.InvalidResponse ->
+                    null
+            }
+        } catch (e: Exception) {
+            // Un cliente defectuoso nunca rompe la conversación.
+            null
+        }
     }
 
     /**

@@ -11,6 +11,7 @@ import com.capri.assistant.learning.LearningSubject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -75,6 +76,21 @@ class CapriChatViewModelTest {
         viewModel.sendMessage("   ")
 
         assertEquals(1, viewModel.messages.size)
+    }
+
+    @Test
+    fun respuestasDistinguenSuOrigen() {
+        viewModel.sendMessage("hola")
+
+        // El mensaje del usuario no tiene origen de motor...
+        assertNull(viewModel.messages[1].origin)
+
+        // ...y la respuesta de Capri indica su origen real.
+        // Sin motor inyectado: siempre motor local.
+        assertEquals(
+            com.capri.assistant.ai.CapriReplyOrigin.LOCAL_ENGINE,
+            viewModel.messages[2].origin
+        )
     }
 
     @Test

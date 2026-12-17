@@ -1,0 +1,97 @@
+
+package com.capri.assistant.ai
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Contratos del motor de inteligencia (Etapa 1).
+ */
+class CapriAiContractTest {
+
+    @Test
+    fun successTransportaElTexto() {
+        val result: AiResult = AiResult.Success("Hola desde el modelo")
+
+        assertTrue(result is AiResult.Success)
+        assertEquals("Hola desde el modelo", (result as AiResult.Success).text)
+    }
+
+    @Test
+    fun httpErrorTransportaElCodigo() {
+        val result: AiResult = AiResult.HttpError(503)
+
+        assertTrue(result is AiResult.HttpError)
+        assertEquals(503, (result as AiResult.HttpError).code)
+    }
+
+    @Test
+    fun estadosDeFalloSonSingletones() {
+        assertSame(AiResult.Timeout, AiResult.Timeout)
+        assertSame(AiResult.NetworkError, AiResult.NetworkError)
+        assertSame(AiResult.InvalidResponse, AiResult.InvalidResponse)
+    }
+
+    @Test
+    fun todosLosEstadosDefinidosEstanDisponibles() {
+        val estados = listOf<AiResult>(
+            AiResult.Success("ok"),
+            AiResult.Timeout,
+            AiResult.NetworkError,
+            AiResult.HttpError(500),
+            AiResult.InvalidResponse
+        )
+
+        assertEquals(5, estados.size)
+    }
+
+    @Test
+    fun aiRequestLlevaMensajeYContexto() {
+        val request = AiRequest(message = "hola", context = "IDENTIDAD: ...")
+
+        assertEquals("hola", request.message)
+        assertEquals("IDENTIDAD: ...", request.context)
+
+        // Contexto vacío por defecto.
+        assertEquals("", AiRequest(message = "x").context)
+    }
+
+    @Test
+    fun origenesDistinguenMotorLocalYExterno() {
+        assertEquals(2, CapriReplyOrigin.values().size)
+        assertNotNull(CapriReplyOrigin.LOCAL_ENGINE)
+        assertNotNull(CapriReplyOrigin.AI_ENGINE)
+    }
+
+    @Test
+    fun fakeCapturaPeticionesYGuionizaResultados() {
+        val fake = FakeCapriAiClient()
+
+        fake.enqueue(AiResult.Success("primera"))
+        fake.enqueue(AiResult.Timeout)
+
+        val primera = fake.ask(AiRequest("uno"))
+        val segunda = fake.ask(AiRequest("dos"))
+        // Sin guión: usa el resultado por defecto.
+        val tercera = fake.ask(AiRequest("tres"))
+
+        assertEquals("primera", (primera as AiResult.Success).text)
+        assertSame(AiResult.Timeout, segunda)
+        assertSame(AiResult.InvalidResponse, tercera)
+
+        assertEquals(3, fake.requests.size)
+        assertEquals("uno", fake.requests[0].message)
+        assertEquals("tres", fake.requests[2].message)
+    }
+
+    @Test
+    fun fakeRespetaElResultadoPorDefectoConfigurado() {
+        val fake = FakeCapriAiClient()
+        fake.defaultResult = AiResult.NetworkError
+
+        assertSame(AiResult.NetworkError, fake.ask(AiRequest("x")))
+    }
+}
