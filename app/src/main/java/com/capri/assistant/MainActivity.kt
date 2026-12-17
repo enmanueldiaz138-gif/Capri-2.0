@@ -33,7 +33,6 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -45,8 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.capri.assistant.context.ContextType
-import com.capri.assistant.core.CapriCore
+import androidx.lifecycle.ViewModelProvider
+import com.capri.assistant.core.CapriIdentity
 import com.capri.assistant.expression.CapriExpressionState
 import java.util.UUID
 
@@ -56,8 +55,13 @@ import java.util.UUID
  * Interfaz de usuario cyberpunk en Jetpack Compose.
  *
  * Reglas arquitectónicas conservadas:
- * - El núcleo (CapriCore) coordina los módulos.
- * - La expresión visual la decide el núcleo, no la UI.
+ * - El núcleo (CapriCore) coordina los módulos y genera cada
+ *   turno con generateReply: una sola respuesta por mensaje.
+ * - La expresión visual la decide el núcleo (reconciliada con
+ *   el ánimo de la personalidad), no la UI.
+ * - Los títulos usan la identidad oficial (CapriIdentity).
+ * - El historial vive en CapriChatViewModel: sobrevive a la
+ *   rotación, sin persistencia permanente.
  * - El análisis de un mensaje nunca equivale a consentimiento:
  *   esta UI no confirma aprendizajes automáticamente.
  * - Ninguna respuesta del modelo autoriza por sí sola acciones
@@ -92,21 +96,6 @@ fun CapriTheme(content: @Composable () -> Unit) {
     )
 }
 
-// MODELO DE LA CONVERSACIÓN
-
-private enum class ChatAuthor {
-    USER,
-    CAPRI
-}
-
-private data class ChatMessage(
-    val id: String = UUID.randomUUID().toString(),
-    val author: ChatAuthor,
-    val text: String,
-    val mood: CapriMood? = null,
-    val expression: CapriExpressionState? = null
-)
-
 private fun moodColor(mood: CapriMood?): Color = when (mood) {
     CapriMood.HAPPY -> CapriCyan
     CapriMood.ANGRY -> CapriMagenta
@@ -121,13 +110,17 @@ private fun moodColor(mood: CapriMood?): Color = when (mood) {
 
 class MainActivity : ComponentActivity() {
 
-    private val core = CapriCore()
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // El historial de la sesión vive en el ViewModel:
+        // sobrevive a la recreación de la Activity.
+        val viewModel =
+            ViewModelProvider(this)[CapriChatViewModel::class.java]
+
         setContent {
             CapriTheme {
-                CapriScreen(core)
+                CapriScreen(viewModel)
             }
         }
     }
@@ -136,68 +129,18 @@ class MainActivity : ComponentActivity() {
 // PANTALLA PRINCIPAL
 
 @Composable
-private fun CapriScreen(core: CapriCore) {
+private fun CapriScreen(viewModel: CapriChatViewModel) {
 
-    val messages = remember { mutableStateListOf<ChatMessage>() }
-    val expression = remember { mutableStateOf(CapriExpressionState.NORMAL) }
+    val messages = viewModel.messages
+    val expression = viewModel.expression.value
+    val status = viewModel.status.value
     val input = remember { mutableStateOf("") }
-    val status = remember { mutableStateOf("Sistemas en línea.") }
     val listState = rememberLazyListState()
-
-    fun sendMessage() {
-        val text = input.value.trim()
-        if (text.isEmpty()) return
-        input.value = ""
-
-        messages.add(ChatMessage(author = ChatAuthor.USER, text = text))
-
-        // El núcleo analiza el mensaje y decide la expresión visual.
-        val result = core.processIncomingMessage(text)
-
-        // La voz de CAPRI sale del motor local de personalidad.
-        val reply = CapriPersonality.respond(text)
-
-        messages.add(
-            ChatMessage(
-                author = ChatAuthor.CAPRI,
-                text = reply.text,
-                mood = reply.mood,
-                expression = result?.expression ?: CapriExpressionState.NORMAL
-            )
-        )
-
-        // La respuesta de CAPRI también queda en el contexto temporal.
-        if (result != null) {
-            core.registerContext(
-                id = UUID.randomUUID().toString(),
-                content = reply.text,
-                type = ContextType.CAPRI_RESPONSE,
-                importance = 4
-            )
-        }
-
-        expression.value = result?.expression ?: CapriExpressionState.NORMAL
-        status.value = "Intención detectada: " +
-            (result?.reasoning?.intent?.name ?: "DESCONOCIDA")
-    }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.size - 1)
         }
-    }
-
-    LaunchedEffect(Unit) {
-        messages.add(
-            ChatMessage(
-                author = ChatAuthor.CAPRI,
-                text = "Sistemas en línea. Soy Capri, tu asistente digital. " +
-                    "Todavía estoy evolucionando, así que no esperes " +
-                    "que haga magia... todavía.",
-                mood = CapriMood.NORMAL,
-                expression = CapriExpressionState.NORMAL
-            )
-        )
     }
 
     Column(
@@ -207,9 +150,9 @@ private fun CapriScreen(core: CapriCore) {
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         CapriHeader(
-            core = core,
-            expression = expression.value,
-            status = status.value
+            viewModel = viewModel,
+            expression = expression,
+            status = status
         )
 
         Spacer(Modifier.height(8.dp))
@@ -252,7 +195,10 @@ private fun CapriScreen(core: CapriCore) {
             Spacer(Modifier.width(8.dp))
 
             Button(
-                onClick = { sendMessage() },
+                onClick = {
+                    viewModel.sendMessage(input.value)
+                    input.value = ""
+                },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = CapriCyan,
                     contentColor = Color(0xFF021018)
@@ -269,35 +215,14 @@ private fun CapriScreen(core: CapriCore) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedButton(
-                onClick = {
-                    val stopped = core.stopPendingActions()
-                    status.value = if (stopped == 0) {
-                        "No hay acciones pendientes."
-                    } else {
-                        "$stopped acción(es) pendiente(s) cancelada(s)."
-                    }
-                },
+                onClick = { viewModel.stopActions() },
                 modifier = Modifier.weight(1f)
             ) {
                 Text("DETENER ACCIONES", color = CapriMagenta, fontSize = 12.sp)
             }
 
             OutlinedButton(
-                onClick = {
-                    core.clearSessionContext()
-                    messages.clear()
-                    expression.value = CapriExpressionState.NORMAL
-                    status.value = "Contexto de sesión limpiado."
-                    messages.add(
-                        ChatMessage(
-                            author = ChatAuthor.CAPRI,
-                            text = "Contexto temporal limpiado. " +
-                                "Empezamos una sesión nueva.",
-                            mood = CapriMood.NORMAL,
-                            expression = CapriExpressionState.NORMAL
-                        )
-                    )
-                },
+                onClick = { viewModel.clearSession() },
                 modifier = Modifier.weight(1f)
             ) {
                 Text("LIMPIAR SESIÓN", color = CapriCyan, fontSize = 12.sp)
@@ -310,7 +235,7 @@ private fun CapriScreen(core: CapriCore) {
 
 @Composable
 private fun CapriHeader(
-    core: CapriCore,
+    viewModel: CapriChatViewModel,
     expression: CapriExpressionState,
     status: String
 ) {
@@ -328,7 +253,7 @@ private fun CapriHeader(
         ) {
             Image(
                 painter = painterResource(
-                    id = core.getExpressionImage(expression)
+                    id = viewModel.core.getExpressionImage(expression)
                 ),
                 contentDescription = "Expresión de Capri: ${expression.name}",
                 modifier = Modifier
@@ -341,7 +266,8 @@ private fun CapriHeader(
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "CAPRI 2.0",
+                // Identidad oficial, no literales.
+                text = "${CapriIdentity.NAME} ${CapriIdentity.VERSION}",
                 color = CapriCyan,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Black
@@ -392,7 +318,8 @@ private fun ChatBubble(message: ChatMessage) {
                 .padding(10.dp)
         ) {
             Text(
-                text = if (isUser) "TÚ" else "CAPRI",
+                // Identidad oficial, no literales.
+                text = if (isUser) "TÚ" else CapriIdentity.NAME,
                 color = accent,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
