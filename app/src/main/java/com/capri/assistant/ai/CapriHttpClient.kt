@@ -71,7 +71,14 @@ class CapriHttpClient(
 
     private val target: URL = validateEndpoint(endpoint)
 
-    private val lock = Any()
+    /**
+     * Coordinador COMPARTIDO con el consentimiento externo
+     * ([ConsentGatedClient]): su monitor único serializa el cambio
+     * efectivo del consentimiento, el permiso de inicio de escritura
+     * y las marcas de cancelación — sin ventanas entre componentes.
+     */
+    internal val coordinator = ConsentTransmissionCoordinator()
+
     private val activeCalls = mutableListOf<Call>()
 
     /**
@@ -207,9 +214,10 @@ class CapriHttpClient(
      * nada (ver [cancelCount] y el permiso de inicio de escritura).
      */
     fun cancelPending() {
-        val calls = synchronized(lock) {
-            // El incremento y las marcas ocurren en el MISMO paso
-            // crítico que la concesión del inicio de escritura.
+        val calls = synchronized(coordinator.monitor) {
+            // El incremento y las marcas ocurren en el MISMO monitor
+            // que el cambio de consentimiento y la concesión del
+            // inicio de escritura.
             cancelCount.incrementAndGet()
             val snapshot = activeCalls.toList()
             for (call in snapshot) {
@@ -245,7 +253,7 @@ class CapriHttpClient(
         }
         connection.setFixedLengthStreamingMode(contentLength)
         val call = Call(connection)
-        synchronized(lock) { activeCalls.add(call) }
+        synchronized(coordinator.monitor) { activeCalls.add(call) }
         return call
     }
 
@@ -309,15 +317,22 @@ class CapriHttpClient(
 
     /**
      * PERMISO DE INICIO DE ESCRITURA: serializa el inicio efectivo
-     * de la escritura respecto de la revocación ([cancelPending]).
-     * Si la revocación llegó primero, lanza
+     * de la escritura respecto de la revocación ([cancelPending] y,
+     * sobre todo, del CAMBIO DE CONSENTIMIENTO de
+     * [ConsentGatedClient]). Si la revocación llegó primero — aunque
+     * la cancelación del cliente aún no se haya completado —, lanza
      * [CancellationException] y el cuerpo NUNCA se escribe. Si este
      * permiso gana primero, la escritura comienza y la revocación
      * cancela la llamada en curso por los medios existentes.
      */
     private fun authorizeWriteStart(call: Call, cancelsAtEntry: Int) {
-        synchronized(lock) {
-            val revocado = call.cancelled || cancelCount.get() != cancelsAtEntry
+        synchronized(coordinator.monitor) {
+            // El consentimiento y el estado de la llamada se comprueban
+            // en el MISMO paso crítico que el cambio de consentimiento
+            // (monitor del coordinador): orden inequívoco, sin ventana
+            // entre la revocación y esta autorización.
+            val revocado = coordinator.isConsentRevoked() ||
+                call.cancelled || cancelCount.get() != cancelsAtEntry
             val concedido = !revocado &&
                 call.writeStartState.compareAndSet(WRITE_ARMED, WRITE_AUTHORIZED)
             if (!concedido) {
@@ -382,7 +397,7 @@ class CapriHttpClient(
     }
 
     private fun unregister(call: Call) {
-        synchronized(lock) { activeCalls.remove(call) }
+        synchronized(coordinator.monitor) { activeCalls.remove(call) }
     }
 
     private fun checkNotMainThread() {

@@ -472,6 +472,217 @@ class ConsentRevocationRaceTest {
     }
 
     // ---------------------------------------------------------------
+    // 10. CASO A — la revocación gana con la cancelación del cliente
+    //     TODAVÍA incompleta (la ventana entre los dos componentes)
+    // ---------------------------------------------------------------
+
+    @Test
+    fun revocacionConCancelacionIncompletaRechazaLaAutorizacionDeEscritura() {
+        val worker = worker()
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val gated = ConsentGatedClient(client)
+        gated.grant()
+
+        val escritorEnVentana = CountDownLatch(1)
+        val liberarEscritor = CountDownLatch(1)
+        val consentCambiado = CountDownLatch(1)
+        val liberarRevocacion = CountDownLatch(1)
+        var autorizacionConcedida = false
+        client.testHookBeforeWriteAuthorize = {
+            escritorEnVentana.countDown()
+            esperar(liberarEscritor)
+        }
+        client.testHookAfterWriteAuthorize = { autorizacionConcedida = true }
+        client.coordinator.testHookAfterConsentChange = {
+            consentCambiado.countDown()
+            esperar(liberarRevocacion)
+        }
+
+        val (hilo, resultado) = lanzarAsk(gated)
+        assertTrue(escritorEnVentana.await(3, TimeUnit.SECONDS))
+
+        // La revocación cambia el consentimiento y se DETIENE antes
+        // de completar la cancelación del cliente (cancelPending).
+        val revocador = Thread({ gated.revoke() }, "Test revoke").apply {
+            isDaemon = true
+            start()
+        }
+        assertTrue(consentCambiado.await(3, TimeUnit.SECONDS))
+
+        // El inicio de escritura intenta autorizarse EN esa ventana:
+        // debe rechazarse aunque cancelPending() no haya corrido.
+        liberarEscritor.countDown()
+        hilo.join(5_000)
+
+        assertFalse("La llamada debía terminar", hilo.isAlive)
+        assertTrue(
+            "Debía terminar en cancelación, llegó: ${resultado.get()}",
+            resultado.get() is CancellationException
+        )
+        assertFalse(
+            "La autorización de escritura debía rechazarse",
+            autorizacionConcedida
+        )
+
+        // La revocación completa su cancelación del cliente.
+        liberarRevocacion.countDown()
+        revocador.join(5_000)
+        assertFalse(revocador.isAlive)
+
+        assertTrue(worker.bodyProcessed.await(3, TimeUnit.SECONDS))
+        assertTrue(
+            "El cuerpo no debía llegar al servidor",
+            worker.capturedBodies.none { it.contains("hola") }
+        )
+        assertTrue(gated.lastOutcome is ExternalOutcome.Cancelled)
+    }
+
+    // ---------------------------------------------------------------
+    // 11. CASO A, nivel ViewModel: ninguna respuesta se publica
+    // ---------------------------------------------------------------
+
+    @Test
+    fun revocacionConCancelacionIncompletaNoPublicaNada() {
+        val worker = worker()
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        var hiloRespuesta: Thread? = null
+        val ejecutor = Executor { runnable ->
+            val tarea = runnable as FutureTask<*>
+            hiloRespuesta = Thread(tarea, "capri-reply").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        val viewModel = CapriChatViewModel(
+            aiClientOverride = client,
+            executor = ejecutor
+        )
+        viewModel.grantExternalConsent()
+
+        val escritorEnVentana = CountDownLatch(1)
+        val liberarEscritor = CountDownLatch(1)
+        val consentCambiado = CountDownLatch(1)
+        val liberarRevocacion = CountDownLatch(1)
+        var autorizacionConcedida = false
+        client.testHookBeforeWriteAuthorize = {
+            escritorEnVentana.countDown()
+            esperar(liberarEscritor)
+        }
+        client.testHookAfterWriteAuthorize = { autorizacionConcedida = true }
+        client.coordinator.testHookAfterConsentChange = {
+            consentCambiado.countDown()
+            esperar(liberarRevocacion)
+        }
+
+        viewModel.sendMessage("hola")
+        assertTrue(escritorEnVentana.await(3, TimeUnit.SECONDS))
+
+        val revocador = Thread({
+            viewModel.revokeExternalConsent()
+        }, "Test revoke").apply { isDaemon = true; start() }
+        assertTrue(consentCambiado.await(3, TimeUnit.SECONDS))
+
+        liberarEscritor.countDown()
+        val hilo = hiloRespuesta!!
+        hilo.join(5_000)
+
+        assertFalse("La generación debía terminar", hilo.isAlive)
+        assertFalse(
+            "La autorización de escritura debía rechazarse",
+            autorizacionConcedida
+        )
+
+        liberarRevocacion.countDown()
+        revocador.join(5_000)
+        assertFalse(revocador.isAlive)
+
+        // Ninguna respuesta (cancelada u obsoleta) se publica jamás.
+        assertEquals(2, viewModel.messages.size)
+        assertTrue(viewModel.messages.none { it.origin != null })
+    }
+
+    // ---------------------------------------------------------------
+    // 12. CASO C — concurrencia repetida de ambas intercalaciones
+    // ---------------------------------------------------------------
+
+    @Test
+    fun ambasIntercalacionesEnRepeticionMantienenLasGarantias() {
+        val worker = worker()
+        repeat(10) {
+            // --- Caso A: gana la revocación (cancelación incompleta) ---
+            val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+            val gated = ConsentGatedClient(client)
+            gated.grant()
+
+            val escritorEnVentana = CountDownLatch(1)
+            val liberarEscritor = CountDownLatch(1)
+            val consentCambiado = CountDownLatch(1)
+            val liberarRevocacion = CountDownLatch(1)
+            var autorizacionConcedida = false
+            client.testHookBeforeWriteAuthorize = {
+                escritorEnVentana.countDown()
+                esperar(liberarEscritor)
+            }
+            client.testHookAfterWriteAuthorize = { autorizacionConcedida = true }
+            client.coordinator.testHookAfterConsentChange = {
+                consentCambiado.countDown()
+                esperar(liberarRevocacion)
+            }
+
+            val (hilo, resultado) = lanzarAsk(gated)
+            assertTrue(escritorEnVentana.await(3, TimeUnit.SECONDS))
+            val revocador = Thread({ gated.revoke() }, "Test revoke").apply {
+                isDaemon = true
+                start()
+            }
+            assertTrue(consentCambiado.await(3, TimeUnit.SECONDS))
+            liberarEscritor.countDown()
+            hilo.join(5_000)
+            assertFalse(hilo.isAlive)
+            assertTrue(resultado.get() is CancellationException)
+            assertFalse(autorizacionConcedida)
+            liberarRevocacion.countDown()
+            revocador.join(5_000)
+            assertFalse(revocador.isAlive)
+
+            // --- Caso B: gana la autorización; revocación posterior ---
+            val clientB = CapriHttpClient(
+                "http://127.0.0.1:${worker.port}",
+                readTimeoutMs = 250
+            )
+            val gatedB = ConsentGatedClient(clientB)
+            gatedB.grant()
+            val autorizado = CountDownLatch(1)
+            val liberarB = CountDownLatch(1)
+            clientB.testHookAfterWriteAuthorize = {
+                autorizado.countDown()
+                esperar(liberarB)
+            }
+
+            val (hiloB, resultadoB) = lanzarAsk(gatedB)
+            assertTrue(autorizado.await(3, TimeUnit.SECONDS))
+            val revocadorB = Thread({ gatedB.revoke() }, "Test revoke").apply {
+                isDaemon = true
+                start()
+            }
+            revocadorB.join(5_000)
+            // La cancelación se solicitó sobre la petición en curso.
+            assertFalse(revocadorB.isAlive)
+            liberarB.countDown()
+            hiloB.join(5_000)
+            assertFalse(hiloB.isAlive)
+            val valor = resultadoB.get()
+            // La cancelación jamás se convierte en error de red: o es
+            // cancelación real, o un éxito que la guardia de generación
+            // del ViewModel descartaría igualmente.
+            assertTrue(
+                "Resultado inesperado en el caso B: $valor",
+                valor is CancellationException || valor is AiResult.Success
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------
     // Utilidades
     // ---------------------------------------------------------------
 
