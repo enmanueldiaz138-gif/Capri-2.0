@@ -112,12 +112,35 @@ class CapriHttpClient(
 
     /** Costura inmediatamente antes de escribir el cuerpo. */
     internal var testHookBeforeWrite: (() -> Unit)? = null
+
+    /**
+     * Costura EXACTAMENTE DESPUÉS de la última comprobación de
+     * cancelación y ANTES de autorizar el inicio de escritura: la
+     * ventana donde la revocación aún puede ganar el permiso.
+     */
+    internal var testHookBeforeWriteAuthorize: (() -> Unit)? = null
+
+    /**
+     * Costura con el inicio de escritura YA autorizado, justo antes
+     * de escribir. Detecta además que el código llegó al inicio de
+     * escritura.
+     */
+    internal var testHookAfterWriteAuthorize: (() -> Unit)? = null
     internal var testHookDuringWrite: (() -> Unit)? = null
 
     /** Llamada HTTP en vuelo, para poder cancelarla. */
     private class Call(val connection: HttpURLConnection) {
         @Volatile
         var cancelled: Boolean = false
+
+        /**
+         * Protocolo de INICIO DE ESCRITURA: [WRITE_ARMED] →
+         * [WRITE_AUTHORIZED] lo concede el escritor (inicio de
+         * escritura); [WRITE_ARMED] → [WRITE_ABORTED] lo gana la
+         * revocación (el cuerpo jamás se escribe). El CAS ocurre bajo
+         * el mismo lock que [cancelPending].
+         */
+        val writeStartState = AtomicInteger(WRITE_ARMED)
     }
 
     override fun ask(request: AiRequest): AiResult {
@@ -181,13 +204,25 @@ class CapriHttpClient(
      * correspondientes terminan con
      * [java.util.concurrent.CancellationException], y toda
      * llamada que aún no haya transmitido se aborta sin enviar
-     * nada (ver [cancelCount]).
+     * nada (ver [cancelCount] y el permiso de inicio de escritura).
      */
     fun cancelPending() {
-        cancelCount.incrementAndGet()
-        val calls = synchronized(lock) { activeCalls.toList() }
+        val calls = synchronized(lock) {
+            // El incremento y las marcas ocurren en el MISMO paso
+            // crítico que la concesión del inicio de escritura.
+            cancelCount.incrementAndGet()
+            val snapshot = activeCalls.toList()
+            for (call in snapshot) {
+                call.cancelled = true
+                // Si el inicio de escritura aún no fue autorizado,
+                // queda ABORTED para siempre: esa solicitud jamás
+                // escribirá su cuerpo.
+                call.writeStartState.compareAndSet(WRITE_ARMED, WRITE_ABORTED)
+            }
+            snapshot
+        }
+        // I/O (disconnect) fuera de cualquier lock.
         for (call in calls) {
-            call.cancelled = true
             call.connection.disconnect()
         }
     }
@@ -217,6 +252,8 @@ class CapriHttpClient(
     private fun writePayload(call: Call, cancelsAtEntry: Int, payload: ByteArray) {
         val beforeStream = testHookBeforeStream
         val beforeWrite = testHookBeforeWrite
+        val beforeAuthorize = testHookBeforeWriteAuthorize
+        val afterAuthorize = testHookAfterWriteAuthorize
         val duringWrite = testHookDuringWrite
 
         // Costura de prueba: ventana residual ANTES de abrir la
@@ -237,6 +274,26 @@ class CapriHttpClient(
             beforeWrite?.invoke()
             checkNotCancelled(call, cancelsAtEntry)
 
+            // Costura: la última comprobación ya pasó y el inicio de
+            // escritura todavía NO está autorizado. Una revocación
+            // que llegue aquí debe ganar el permiso y dejar el cuerpo
+            // sin escribir.
+            beforeAuthorize?.invoke()
+
+            // PERMISO DE INICIO DE ESCRITURA, serializado con la
+            // revocación: o la revocación marca ABORTED primero y el
+            // cuerpo jamás se escribe (garantía estructural, sin
+            // depender del comportamiento de disconnect() frente a
+            // write()), o este permiso gana primero y la revocación
+            // cancela la solicitud en curso por el mecanismo
+            // existente. El lock solo protege estado: jamás se
+            // mantiene durante I/O.
+            authorizeWriteStart(call, cancelsAtEntry)
+
+            // Costura: inicio de escritura YA autorizado, aún sin
+            // escribir (orden contrario: la revocación llega después).
+            afterAuthorize?.invoke()
+
             if (duringWrite == null) {
                 out.write(payload)
             } else {
@@ -246,6 +303,27 @@ class CapriHttpClient(
                 duringWrite()
                 checkNotCancelled(call, cancelsAtEntry)
                 out.write(payload, mitad, payload.size - mitad)
+            }
+        }
+    }
+
+    /**
+     * PERMISO DE INICIO DE ESCRITURA: serializa el inicio efectivo
+     * de la escritura respecto de la revocación ([cancelPending]).
+     * Si la revocación llegó primero, lanza
+     * [CancellationException] y el cuerpo NUNCA se escribe. Si este
+     * permiso gana primero, la escritura comienza y la revocación
+     * cancela la llamada en curso por los medios existentes.
+     */
+    private fun authorizeWriteStart(call: Call, cancelsAtEntry: Int) {
+        synchronized(lock) {
+            val revocado = call.cancelled || cancelCount.get() != cancelsAtEntry
+            val concedido = !revocado &&
+                call.writeStartState.compareAndSet(WRITE_ARMED, WRITE_AUTHORIZED)
+            if (!concedido) {
+                call.writeStartState.set(WRITE_ABORTED)
+                call.cancelled = true
+                throw CancellationException("Solicitud cancelada antes de escribir")
             }
         }
     }
@@ -314,6 +392,14 @@ class CapriHttpClient(
     }
 
     companion object {
+        /** Inicio de escritura armado (sin autorizar). */
+        private const val WRITE_ARMED: Int = 0
+
+        /** Inicio de escritura autorizado: la escritura puede comenzar. */
+        private const val WRITE_AUTHORIZED: Int = 1
+
+        /** La revocación ganó antes de autorizar: jamás se escribe. */
+        private const val WRITE_ABORTED: Int = 2
         /**
          * Endpoint de referencia NO funcional (RFC 2606): la
          * Etapa 4 debe sustituirlo por la URL real del Worker

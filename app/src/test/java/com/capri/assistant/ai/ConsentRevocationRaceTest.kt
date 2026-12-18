@@ -329,8 +329,166 @@ class ConsentRevocationRaceTest {
     }
 
     // ---------------------------------------------------------------
+    // 7. PERMISO DE INICIO DE ESCRITURA — la revocación gana el
+    //    permiso antes de autorizar el inicio de escritura
+    // ---------------------------------------------------------------
+
+    @Test
+    fun revocacionAntesDeAutorizarElInicioDeEscrituraNoEscribeElCuerpo() {
+        val worker = worker()
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val gated = ConsentGatedClient(client)
+        gated.grant()
+
+        val enVentana = CountDownLatch(1)
+        val liberar = CountDownLatch(1)
+        var inicioDeEscrituraAlcanzado = false
+        client.testHookBeforeWriteAuthorize = {
+            enVentana.countDown()
+            esperar(liberar)
+        }
+        client.testHookAfterWriteAuthorize = { inicioDeEscrituraAlcanzado = true }
+
+        val (hilo, resultado) = lanzarAsk(gated)
+
+        assertTrue(enVentana.await(3, TimeUnit.SECONDS))
+        // La revocación GANA la carrera por el permiso de inicio de
+        // escritura: la solicitud está detenida en la ventana exacta
+        // entre la última comprobación y el inicio de la escritura.
+        gated.revoke()
+        liberar.countDown()
+        hilo.join(5_000)
+
+        assertFalse("La llamada debía terminar", hilo.isAlive)
+        assertTrue(
+            "Debía terminar en cancelación, llegó: ${resultado.get()}",
+            resultado.get() is CancellationException
+        )
+        assertFalse(
+            "El inicio de escritura jamás debía autorizarse",
+            inicioDeEscrituraAlcanzado
+        )
+        assertTrue(worker.bodyProcessed.await(3, TimeUnit.SECONDS))
+        assertTrue(
+            "El cuerpo no debía llegar al servidor",
+            worker.capturedBodies.none { it.contains("hola") }
+        )
+        assertTrue(gated.lastOutcome is ExternalOutcome.Cancelled)
+    }
+
+    // ---------------------------------------------------------------
+    // 8. Misma ventana, nivel ViewModel: nada se publica
+    // ---------------------------------------------------------------
+
+    @Test
+    fun revocacionAntesDeAutorizarElInicioDeEscrituraNoPublicaNada() {
+        val worker = worker()
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        var hiloRespuesta: Thread? = null
+        val ejecutor = Executor { runnable ->
+            val tarea = runnable as FutureTask<*>
+            hiloRespuesta = Thread(tarea, "capri-reply").apply { start() }
+        }
+        val viewModel = CapriChatViewModel(
+            aiClientOverride = client,
+            executor = ejecutor
+        )
+        viewModel.grantExternalConsent()
+
+        val enVentana = CountDownLatch(1)
+        val liberar = CountDownLatch(1)
+        client.testHookBeforeWriteAuthorize = {
+            enVentana.countDown()
+            esperar(liberar)
+        }
+
+        viewModel.sendMessage("hola")
+        assertTrue(enVentana.await(3, TimeUnit.SECONDS))
+        viewModel.revokeExternalConsent()
+        liberar.countDown()
+        val hilo = hiloRespuesta!!
+        hilo.join(5_000)
+
+        assertFalse("La generación debía terminar", hilo.isAlive)
+        // Ninguna respuesta cancelada se publica jamás.
+        assertEquals(2, viewModel.messages.size)
+        assertTrue(viewModel.messages.none { it.origin != null })
+    }
+
+    // ---------------------------------------------------------------
+    // 9. Orden contrario: el inicio de escritura obtiene el permiso
+    //    PRIMERO y la revocación llega DESPUÉS
+    // ---------------------------------------------------------------
+
+    @Test
+    fun revocacionTrasAutorizarElInicioDeEscrituraSolicitaCancelacionYNoPublica() {
+        val worker = worker()
+        // readTimeout corto: tras ganar el inicio de escritura, la
+        // revocación cancela en vuelo y el escritor no debe retener
+        // la JVM esperando una respuesta imposible.
+        val client = CapriHttpClient(
+            "http://127.0.0.1:${worker.port}",
+            readTimeoutMs = 500
+        )
+        val tareas = mutableListOf<FutureTask<*>>()
+        var hiloRespuesta: Thread? = null
+        val ejecutor = Executor { runnable ->
+            val tarea = runnable as FutureTask<*>
+            tareas.add(tarea)
+            hiloRespuesta = Thread(tarea, "capri-reply").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        val viewModel = CapriChatViewModel(
+            aiClientOverride = client,
+            executor = ejecutor
+        )
+        viewModel.grantExternalConsent()
+
+        val enVentana = CountDownLatch(1)
+        val liberar = CountDownLatch(1)
+        client.testHookAfterWriteAuthorize = {
+            // El inicio de escritura YA fue autorizado (ganó el orden).
+            enVentana.countDown()
+            esperar(liberar)
+        }
+
+        viewModel.sendMessage("hola")
+        assertTrue(enVentana.await(3, TimeUnit.SECONDS))
+        // La revocación llega DESPUÉS: la cancelación se solicita
+        // sobre la solicitud en curso (mecanismo existente).
+        viewModel.revokeExternalConsent()
+        assertTrue(
+            "La cancelación debía solicitarse sobre la tarea en curso",
+            tareas.single().isCancelled
+        )
+        liberar.countDown()
+        hiloRespuesta!!.join(5_000)
+
+        // Y ninguna respuesta obsoleta se publica jamás.
+        assertEquals(2, viewModel.messages.size)
+        assertTrue(viewModel.messages.none { it.origin != null })
+    }
+
+    // ---------------------------------------------------------------
     // Utilidades
     // ---------------------------------------------------------------
+
+    /**
+     * Espera un latch sin interrupciones: las cancelaciones del
+     * ViewModel (interrupt) no deben sesgar la ventana de la carrera.
+     */
+    private fun esperar(latch: CountDownLatch) {
+        while (true) {
+            try {
+                latch.await()
+                return
+            } catch (_: InterruptedException) {
+                // continuar esperando
+            }
+        }
+    }
 
     private fun lanzarAsk(gated: ConsentGatedClient): Pair<Thread, AtomicReference<Any?>> {
         val resultado = AtomicReference<Any?>()
