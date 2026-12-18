@@ -101,6 +101,17 @@ class CapriHttpClient(
     // producción.
     internal var testHookAfterGuard: (() -> Unit)? = null
     internal var testHookAfterRegister: (() -> Unit)? = null
+
+    /**
+     * Costura JUSTO ANTES de obtener el outputStream: reproduce la
+     * ventana residual entre la comprobación de cancelación y la
+     * apertura efectiva de la transmisión (hallazgo MEDIO de la
+     * auditoría de 7a8a62f).
+     */
+    internal var testHookBeforeStream: (() -> Unit)? = null
+
+    /** Costura inmediatamente antes de escribir el cuerpo. */
+    internal var testHookBeforeWrite: (() -> Unit)? = null
     internal var testHookDuringWrite: (() -> Unit)? = null
 
     /** Llamada HTTP en vuelo, para poder cancelarla. */
@@ -129,14 +140,9 @@ class CapriHttpClient(
             call = openCall(payload.size)
             testHookAfterRegister?.invoke()
 
-            if (cancelCount.get() != cancelsAtEntry || call.cancelled) {
-                // Cancelación entre la marca y el envío: no se
-                // transmite NADA.
-                call.cancelled = true
-                throw CancellationException("Solicitud cancelada antes de transmitir")
-            }
+            checkNotCancelled(call, cancelsAtEntry)
 
-            writePayload(call, payload)
+            writePayload(call, cancelsAtEntry, payload)
             return readOutcome(call)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -208,9 +214,29 @@ class CapriHttpClient(
         return call
     }
 
-    private fun writePayload(call: Call, payload: ByteArray) {
+    private fun writePayload(call: Call, cancelsAtEntry: Int, payload: ByteArray) {
+        val beforeStream = testHookBeforeStream
+        val beforeWrite = testHookBeforeWrite
         val duringWrite = testHookDuringWrite
+
+        // Costura de prueba: ventana residual ANTES de abrir la
+        // transmisión. Una cancelación que llegue aquí debe impedir
+        // que el cuerpo se envíe.
+        beforeStream?.invoke()
+
+        // Re-verificación inmediata: si llegó una cancelación tras la
+        // comprobación previa (hueco check→apertura), se aborta ANTES
+        // de conectar: ni conexión ni cuerpo.
+        checkNotCancelled(call, cancelsAtEntry)
+
         call.connection.outputStream.use { out ->
+            // Con el outputStream abierto la conexión existe y
+            // disconnect() siempre surte efecto. Si la revocación
+            // llegó durante la apertura, abortamos antes de escribir
+            // el cuerpo (a lo sumo salieron cabeceras HTTP).
+            beforeWrite?.invoke()
+            checkNotCancelled(call, cancelsAtEntry)
+
             if (duringWrite == null) {
                 out.write(payload)
             } else {
@@ -218,8 +244,22 @@ class CapriHttpClient(
                 val mitad = (payload.size / 2).coerceAtLeast(1)
                 out.write(payload, 0, mitad)
                 duringWrite()
+                checkNotCancelled(call, cancelsAtEntry)
                 out.write(payload, mitad, payload.size - mitad)
             }
+        }
+    }
+
+    /**
+     * Aborta si la llamada fue cancelada o si llegó un
+     * [cancelPending] desde que empezó ([cancelsAtEntry]): lanza
+     * [CancellationException] sin transmitir el cuerpo. La
+     * cancelación nunca se convierte en error de red.
+     */
+    private fun checkNotCancelled(call: Call, cancelsAtEntry: Int) {
+        if (call.cancelled || cancelCount.get() != cancelsAtEntry) {
+            call.cancelled = true
+            throw CancellationException("Solicitud cancelada antes de transmitir")
         }
     }
 

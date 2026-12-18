@@ -274,6 +274,7 @@ class CapriChatViewModel(
                 "el servidor rechazó la petición (HTTP ${outcome.code})"
             ExternalOutcome.InvalidResponse -> "respuesta no válida del motor"
             ExternalOutcome.Blocked -> "sin autorización externa"
+            ExternalOutcome.Cancelled -> "solicitud cancelada"
             else -> "motor externo no disponible"
         }
         return "$base · Motor local · Motivo: $motivo"

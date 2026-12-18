@@ -63,6 +63,14 @@ sealed class ExternalOutcome {
     /** Llamada correcta con respuesta válida. */
     object Success : ExternalOutcome()
 
+    /**
+     * Llamada cancelada (STOP, sustitución o revocación de
+     * consentimiento): sin resultado publicable. Evita que
+     * [ConsentGatedClient.lastOutcome] conserve un estado obsoleto
+     * de una llamada anterior.
+     */
+    object Cancelled : ExternalOutcome()
+
     /** Bloqueada por falta de consentimiento externo. */
     object Blocked : ExternalOutcome()
 
@@ -176,6 +184,11 @@ class ConsentGatedClient(
                     delegate.ask(request)
                 }
             }
+        } catch (cancelled: CancellationException) {
+            // Estado honesto: la llamada no tuvo resultado. Nunca
+            // conservar el outcome de una llamada anterior.
+            lastOutcome = ExternalOutcome.Cancelled
+            throw cancelled
         } finally {
             ticket.remove()
         }

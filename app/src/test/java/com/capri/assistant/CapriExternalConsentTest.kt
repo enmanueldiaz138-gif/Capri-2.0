@@ -28,6 +28,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -404,6 +405,33 @@ class CapriExternalConsentTest {
         val trasRevocar = gated.ask(AiRequest(message = "hola"))
         assertTrue(trasRevocar is AiResult.InvalidResponse)
         assertEquals(1, interno.requests.size)
+    }
+
+    @Test
+    fun laCancelacionNoDejaUnEstadoObsoleto() {
+        val interno = object : CapriAiClient {
+            var cancelar = false
+            override fun ask(request: AiRequest): AiResult =
+                if (cancelar) throw CancellationException("cancelada")
+                else AiResult.Success("ok")
+        }
+        val gated = ConsentGatedClient(interno)
+        gated.grant()
+
+        gated.ask(AiRequest(message = "uno"))
+        assertTrue(gated.lastOutcome is ExternalOutcome.Success)
+
+        // La cancelación debe reflejarse como tal: nunca conservar
+        // el outcome obsoleto de la llamada anterior.
+        interno.cancelar = true
+        val error = try {
+            gated.ask(AiRequest(message = "dos"))
+            null
+        } catch (lanzada: Throwable) {
+            lanzada
+        }
+        assertTrue(error is CancellationException)
+        assertTrue(gated.lastOutcome is ExternalOutcome.Cancelled)
     }
 
     @Test

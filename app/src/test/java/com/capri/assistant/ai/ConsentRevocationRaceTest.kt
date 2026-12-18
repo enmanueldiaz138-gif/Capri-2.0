@@ -1,6 +1,7 @@
 
 package com.capri.assistant.ai
 
+import com.capri.assistant.CapriChatViewModel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +17,8 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
@@ -153,6 +156,93 @@ class ConsentRevocationRaceTest {
     }
 
     // ---------------------------------------------------------------
+    // 3b. Ventana residual de la auditoría: revocación entre la
+    //     comprobación de cancelación y la apertura del outputStream
+    // ---------------------------------------------------------------
+
+    @Test
+    fun revocacionAntesDeAbrirElOutputStreamNoTransmiteElCuerpo() {
+        val worker = worker()
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val gated = ConsentGatedClient(client)
+        gated.grant()
+
+        val enVentana = CountDownLatch(1)
+        val liberar = CountDownLatch(1)
+        client.testHookBeforeStream = {
+            enVentana.countDown()
+            liberar.await()
+        }
+
+        val (hilo, resultado) = lanzarAsk(gated)
+
+        assertTrue(enVentana.await(3, TimeUnit.SECONDS))
+        // La comprobación previa al envío YA pasó y la llamada está
+        // registrada: es exactamente la ventana residual de la
+        // auditoría (check → apertura del outputStream). La
+        // revocación completa debe impedir que el cuerpo se envíe.
+        gated.revoke()
+        liberar.countDown()
+        hilo.join(5_000)
+
+        assertFalse("La llamada debía terminar", hilo.isAlive)
+        assertTrue(
+            "Debía terminar en cancelación, llegó: ${resultado.get()}",
+            resultado.get() is CancellationException
+        )
+        assertEquals(0, worker.accepted)
+        assertTrue(
+            "El cuerpo no debía llegar al servidor",
+            worker.capturedBodies.none { it.contains("hola") }
+        )
+        // Sin estado obsoleto tras la cancelación.
+        assertTrue(gated.lastOutcome is ExternalOutcome.Cancelled)
+    }
+
+    // ---------------------------------------------------------------
+    // 3c. Revocación inmediatamente antes de escribir el cuerpo
+    //     (conexión ya abierta, cuerpo aún intacto)
+    // ---------------------------------------------------------------
+
+    @Test
+    fun revocacionInmediatamenteAntesDeEscribirNoTransmiteElCuerpo() {
+        val worker = worker()
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val gated = ConsentGatedClient(client)
+        gated.grant()
+
+        val antesDeEscribir = CountDownLatch(1)
+        val liberar = CountDownLatch(1)
+        client.testHookBeforeWrite = {
+            antesDeEscribir.countDown()
+            liberar.await()
+        }
+
+        val (hilo, resultado) = lanzarAsk(gated)
+
+        assertTrue(antesDeEscribir.await(3, TimeUnit.SECONDS))
+        // La conexión YA se abrió (a lo sumo salieron cabeceras),
+        // pero el cuerpo aún no se escribe: revocar aquí debe
+        // impedir que el mensaje llegue al servidor.
+        gated.revoke()
+        liberar.countDown()
+        hilo.join(5_000)
+
+        assertFalse("La llamada debía terminar", hilo.isAlive)
+        val value = resultado.get()
+        assertTrue(
+            "Debía terminar en cancelación, llegó: $value",
+            value is CancellationException
+        )
+        assertFalse(value is AiResult)
+        assertTrue(worker.bodyProcessed.await(3, TimeUnit.SECONDS))
+        assertTrue(
+            "El cuerpo no debía llegar al servidor",
+            worker.capturedBodies.none { it.contains("hola") }
+        )
+    }
+
+    // ---------------------------------------------------------------
     // 4. Nueva solicitud después de revocar
     // ---------------------------------------------------------------
 
@@ -193,6 +283,52 @@ class ConsentRevocationRaceTest {
     }
 
     // ---------------------------------------------------------------
+    // 6. Nivel ViewModel: una respuesta cancelada jamás se publica
+    //    (protección de generación intacta en la ventana residual)
+    // ---------------------------------------------------------------
+
+    @Test
+    fun revocarDuranteLaVentanaResidualNoPublicaNada() {
+        val worker = worker()
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        var hiloRespuesta: Thread? = null
+        val ejecutor = Executor { runnable ->
+            val tarea = runnable as FutureTask<*>
+            hiloRespuesta = Thread(tarea, "capri-reply").apply { start() }
+        }
+        val viewModel = CapriChatViewModel(
+            aiClientOverride = client,
+            executor = ejecutor
+        )
+        viewModel.grantExternalConsent()
+
+        val enVentana = CountDownLatch(1)
+        val liberar = CountDownLatch(1)
+        client.testHookBeforeStream = {
+            enVentana.countDown()
+            liberar.await()
+        }
+
+        viewModel.sendMessage("hola")
+        assertTrue(enVentana.await(3, TimeUnit.SECONDS))
+        // Revocación con la solicitud iniciada pero antes de abrir la
+        // transmisión: la ventana residual de la auditoría.
+        viewModel.revokeExternalConsent()
+        liberar.countDown()
+        val hilo = hiloRespuesta!!
+        hilo.join(5_000)
+
+        assertFalse("La generación debía terminar", hilo.isAlive)
+        // Ninguna respuesta cancelada se publica jamás: solo quedan
+        // el saludo y el mensaje del usuario, sin origen de motor.
+        assertEquals(2, viewModel.messages.size)
+        assertTrue(viewModel.messages.none { it.origin == CapriReplyOrigin.AI_ENGINE })
+        assertTrue(viewModel.messages.none { it.origin == CapriReplyOrigin.LOCAL_ENGINE })
+        // Y el cuerpo del mensaje no llegó al servidor.
+        assertEquals(0, worker.accepted)
+    }
+
+    // ---------------------------------------------------------------
     // Utilidades
     // ---------------------------------------------------------------
 
@@ -224,6 +360,9 @@ class ConsentRevocationRaceTest {
 
         @Volatile var accepted: Int = 0
         val capturedBodies = mutableListOf<String>()
+
+        /** Señala cuando el servidor terminó de leer lo que llegó. */
+        val bodyProcessed = CountDownLatch(1)
 
         fun start() {
             val hilo = Thread {
@@ -259,6 +398,7 @@ class ConsentRevocationRaceTest {
             synchronized(capturedBodies) {
                 capturedBodies.add(String(buffer, 0, leidos, Charsets.UTF_8))
             }
+            bodyProcessed.countDown()
 
             val cuerpo = "{\"reply\":\"ok\",\"model\":\"m\",\"origin\":\"grok\"}"
                 .toByteArray(Charsets.UTF_8)
