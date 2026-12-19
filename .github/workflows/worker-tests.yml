@@ -3,6 +3,11 @@
 # NO contiene secretos.
 name: Worker tests
 
+# Permisos mínimos: solo lectura del repositorio. Ningún paso
+# escribe en GitHub ni necesita el token de escritura.
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
   # Cada PR ejecuta las pruebas del Worker (requisito de cierre de

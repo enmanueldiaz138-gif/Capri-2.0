@@ -4,7 +4,7 @@ Asistente personal **CAPRI 2.0** — una aplicación Android con identidad, pers
 
 CAPRI es una inteligencia artificial conversacional con una personalidad definida (joven, juguetona, curiosa y honesta), un sistema de aprendizaje con consentimiento explícito y una interfaz cyberpunk en Jetpack Compose.
 
-> **Estado actual:** etapa 2. Funcionalidades de conversación local, análisis de mensajes, aprendizaje con consentimiento y gestión de tareas. **Sin memoria permanente entre sesiones** (perteneciente a una etapa posterior) ni conexión a un modelo de lenguaje externo.
+> **Estado actual:** motor local completo (conversación, análisis de mensajes, aprendizaje con consentimiento y gestión de tareas) **y arquitectura de comunicación con motor externo implementada y cubierta por pruebas automatizadas** (`UI → CapriChatViewModel → CapriCore → ConsentGatedClient → CapriHttpClient → Cloudflare Worker → Grok`), con los contratos Android/Worker unificados. **Sin memoria permanente entre reinicios** (perteneciente a una etapa posterior). **La conexión real con Grok no está configurada ni validada en producción**: el Cloudflare Worker no está desplegado y no hay secretos reales configurados; las pruebas automatizadas son locales y no demuestran funcionamiento en producción.
 
 ---
 
@@ -73,9 +73,19 @@ com.capri.assistant
 ├── initiative/      CapriInitiative — propuestas (nunca se autoejecutan)
 ├── activity/        CapriActivity — tareas y máquina de estados
 ├── expression/      CapriExpression — estados visuales (@DrawableRes)
+├── ai/              CapriAiClient — contrato del motor de inteligencia
+│                    CapriAiJson — códec del contrato unificado
+│                    CapriHttpClient — cliente HTTP del Cloudflare Worker
+│                    ConsentGatedClient / CapriExternalConsent —
+│                    consentimiento externo explícito y revocable
+│                    ConsentTransmissionCoordinator — sincronización
+│                    revocación ↔ transmisión (monitor único)
+├── CapriChatViewModel — conversación, generaciones y STOP
 └── MainActivity     Interfaz cyberpunk en Jetpack Compose
 
 CapriPersonality (raíz) — motor local de respuestas con la voz de Capri
+worker/            Cloudflare Worker (puente hacia la API de Grok):
+                   validación, límites y privacidad; solo texto
 ```
 
 ### Principios arquitectónicos
@@ -84,6 +94,62 @@ CapriPersonality (raíz) — motor local de respuestas con la voz de Capri
 - **Razonamiento y ejecución separados.** Toda acción local pasa por `CapriValues.canPerformAction()` / `CapriCore.authorizeAction()`. Una respuesta del modelo nunca autoriza por sí sola una acción.
 - **Capacidad STOP.** Las acciones pendientes pueden cancelarse (`stopPendingActions`); las tareas en ejecución se pausan, no se cancelan en caliente.
 - **Almacenamiento temporal y limitado.** Todos los módulos tienen tope de memoria y política de expulsión segura. No hay memoria permanente entre sesiones todavía.
+
+---
+
+## Motor externo: Grok vía Cloudflare Worker
+
+La app puede complementar su motor local con texto generado por un
+modelo externo (Grok, de xAI) a través de un Cloudflare Worker
+intermedio. La arquitectura de comunicación es:
+
+```
+UI → CapriChatViewModel → CapriCore → ConsentGatedClient
+   → CapriHttpClient → Cloudflare Worker (worker/) → Grok (API de xAI)
+```
+
+- **Grok solo genera texto.** La personalidad, identidad, emociones,
+  expresiones, permisos y acciones viven en la app y en CapriCore:
+  el modelo externo no los controla ni autoriza acciones locales.
+- **Contrato unificado Android ↔ Worker** (verificado por pruebas de
+  integración): petición `{message, history:[{author, text}], context}`
+  y respuesta `{"reply", "model", "origin"}`. Solo un texto real de
+  Grok se etiqueta `origin: "grok"`; cualquier fallback se rechaza
+  como éxito externo y la app muestra su propio fallback local con
+  etiqueta LOCAL.
+- **Lo que se transmite:** el mensaje actual, el diálogo reciente de
+  la sesión (historial volátil limitado) y un contexto operativo
+  (identidad, principios, rasgos, estilo, intención, límites). Los
+  datos personales (intereses, experiencias, aprendizajes) **nunca**
+  se envían.
+
+### Consentimiento externo explícito y revocable
+
+- Antes de autorizar el motor externo se muestra un **aviso previo
+  completo** (`EXTERNAL_CONSENT_NOTICE`), que incluye qué datos se
+  transmiten y la política de retención del proveedor (xAI conserva
+  las solicitudes hasta 30 días por defecto salvo Zero Data
+  Retention).
+- El consentimiento es **explícito, revocable en cualquier momento y
+  volátil de sesión**: no persiste entre reinicios de la app.
+- **Revocar impide nuevas transmisiones y cancela las solicitudes en
+  vuelo**; una revocación invalida también las solicitudes anteriores
+  (nunca se rehabilitan con una concesión posterior).
+- El consentimiento del **aprendizaje local** es independiente y
+  nunca habilita el envío al motor externo, ni viceversa.
+
+### Estado de esta integración
+
+- El Worker **no está desplegado en producción** y **no hay secretos
+  reales configurados** (ni `GROK_API_KEY` ni `APP_TOKEN`).
+- **No existe comunicación real con Grok validada**: las pruebas de
+  integración usan el manejador real del Worker y el cliente HTTP
+  real de la app, con la frontera de xAI simulada. Una prueba
+  simulada **no demuestra funcionamiento en producción**.
+- El `APP_TOKEN` embebido en el APK no es autenticación fuerte (puede
+  extraerse del paquete): sirve solo para cortar abuso casual. Las
+  mitigaciones propuestas (credenciales por instalación, Play
+  Integrity) están documentadas, no implementadas.
 
 ---
 
@@ -99,6 +165,7 @@ Este es el eje del proyecto. Reglas verificadas por pruebas automáticas:
 6. **Experiencias.** Nacen sin confirmar; la confirmación es una acción explícita (`confirmExperience(id)`).
 7. **Separación de identidades.** Los aprendizajes del usuario (`LearningSubject.USER`) y los de CAPRI (`LearningSubject.CAPRI`) se almacenan por separado.
 8. **Filtros de atribución.** No se atribuyen al usuario frases citadas, preferencias de terceros, escenarios hipotéticos ni preguntas.
+9. **Consentimiento externo independiente.** Confirmar un aprendizaje local no habilita el envío de datos al motor externo; ese envío exige su propio consentimiento explícito, informado y revocable (ver *Motor externo*), y los intereses, experiencias y aprendizajes nunca se transmiten.
 
 ---
 
@@ -114,10 +181,52 @@ Este es el eje del proyecto. Reglas verificadas por pruebas automáticas:
 ## Ejecución de pruebas
 
 ```bash
+# Pruebas Android (JVM)
 ./gradlew testDebugUnitTest
+
+# Pruebas del Cloudflare Worker (Node 20+; node:test, sin dependencias)
+cd worker && npm test
 ```
 
-Las pruebas cubren consentimiento y privacidad, `CapriValues`, `CapriLearning` (evidencias, rechazos, transiciones), `CapriReasoning`, `CapriConversationAnalysis` (falsos positivos), `CapriActivity` (transiciones de estado, STOP), coordinación de prioridades del núcleo, y los contratos de cada módulo. Los informes quedan en `app/build/reports/tests/`.
+- **Android (274 pruebas):** consentimiento y privacidad, concurrencia
+  y cancelación (carreras de revocación, STOP, sustitución de turnos),
+  cliente HTTP (contrato, límites, errores, honestidad de origen),
+  contratos del motor de inteligencia, y los módulos funcionales
+  (`CapriValues`, `CapriLearning`, `CapriReasoning`,
+  `CapriConversationAnalysis`, `CapriActivity`, núcleo…). Los informes
+  quedan en `app/build/reports/tests/`.
+- **Worker (67 pruebas):** validación de solicitudes, límites,
+  seguridad del token, privacidad del contexto, errores y contrato de
+  respuesta.
+- **Integración app ↔ Worker (`WorkerIntegrationTest`):** usa el
+  **manejador real del Worker** servido por HTTP frente al **cliente
+  HTTP real de la app**, con la frontera de la API de xAI simulada.
+  Detecta incompatibilidades reales de contrato entre ambos lados.
+- **CI:** cada pull request ejecuta las pruebas Android (Gradle), las
+  pruebas del Worker (`node --test`), el lint y la compilación del
+  APK (workflows *Build debug APK* y *Worker tests*, ambos con
+  permisos mínimos de solo lectura).
+
+Las pruebas se ejecutan en JVM/CI, **no en un dispositivo Android
+real**; y las pruebas con componentes simulados (incluida la frontera
+xAI) **no demuestran funcionamiento en producción**.
+
+---
+
+## Limitaciones conocidas (estado real)
+
+- **Sin memoria permanente entre reinicios**: el estado es volátil de
+  sesión, incluido el consentimiento del motor externo. La memoria
+  permanente está expresamente pospuesta a una etapa posterior.
+- **Sin validación en producción**: el Worker no está desplegado, no
+  hay secretos reales y la conexión real con Grok no está configurada
+  ni probada. Todo lo verificado hoy es local/CI.
+- **Pruebas sin dispositivo**: las pruebas Android corren en JVM
+  (locales y CI); no se han ejecutado en un dispositivo ni emulador
+  Android real. Una prueba simulada no demuestra comportamiento en
+  producción.
+- **`APP_TOKEN` en el APK**: no es autenticación fuerte (ver *Motor
+  externo*).
 
 ---
 

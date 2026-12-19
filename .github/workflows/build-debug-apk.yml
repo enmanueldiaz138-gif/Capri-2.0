@@ -1,5 +1,10 @@
 name: Build debug APK
 
+# Permisos mínimos: solo lectura del repositorio. Ningún paso
+# escribe en GitHub ni necesita el token de escritura.
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
