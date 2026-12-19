@@ -463,6 +463,10 @@ class CapriHttpClient(
                 out.write(buffer, 0, read)
             }
         }
+        // Un cuerpo MÁS CORTO que su Content-Length declarado es una
+        // respuesta incompleta (framing HTTP violado): jamás se
+        // acepta como válida, aunque el prefijo sea JSON correcto.
+        if (declared >= 0 && out.size() < declared) return null
         return out.toByteArray().toString(Charsets.UTF_8)
     }
 

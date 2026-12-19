@@ -173,4 +173,26 @@ class CapriAiContractTest {
         assertEquals("grok-4.7", reply.model)
         assertEquals("grok", reply.origin)
     }
+
+    @Test
+    fun parseRechazaRaizQueNoEsObjeto() {
+        assertNull(CapriAiJson.parseReply("[]"))
+        assertNull(CapriAiJson.parseReply(""""hola""""))
+        assertNull(CapriAiJson.parseReply("42"))
+        assertNull(CapriAiJson.parseReply("true"))
+        assertNull(CapriAiJson.parseReply(""))
+    }
+
+    @Test
+    fun parseRechazaReplyUOriginAusentes() {
+        assertNull(CapriAiJson.parseReply("""{"model":"m","origin":"grok"}"""))
+        assertNull(CapriAiJson.parseReply("""{"reply":"x","model":"m"}"""))
+    }
+
+    @Test
+    fun parseRechazaTiposInesperadosEnReplyYOrigin() {
+        assertNull(CapriAiJson.parseReply("""{"reply":[1,2],"model":"m","origin":"grok"}"""))
+        assertNull(CapriAiJson.parseReply("""{"reply":"x","model":"m","origin":7}"""))
+        assertNull(CapriAiJson.parseReply("""{"reply":true,"model":false,"origin":"grok"}"""))
+    }
 }
