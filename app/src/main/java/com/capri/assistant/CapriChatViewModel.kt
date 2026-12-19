@@ -401,12 +401,22 @@ class CapriChatViewModel(
      * quedan invalidados.
      */
     private fun supersedePending(): Long {
-        // El "kill" del turno ocurre sobre el MISMO monitor que la
-        // precondición de inicio de solicitud (CapriHttpClient.ask):
+        // INVALIDACIÓN DEL TURNO y MARCA DE CANCELACIÓN del cliente
+        // en UNA sola sección crítica (el monitor compartido con la
+        // precondición de inicio de solicitud y el permiso de
+        // escritura): no existe la ventana en la que una solicitud
+        // pudiera autorizar su escritura entre ambas. El "kill" del
+        // turno ocurre sobre el MISMO monitor que esas decisiones:
         // o la solicitud ya validó su turno (y se cancela en vuelo),
         // o el kill va primero (y la solicitud jamás se inicia).
+        var desconexiones: List<() -> Unit> = emptyList()
         val myGeneration = synchronized(turnMonitor) {
-            generation.incrementAndGet()
+            val killed = generation.incrementAndGet()
+            val raw = rawClient
+            if (raw is CapriHttpClient) {
+                desconexiones = raw.markPendingCancels()
+            }
+            killed
         }
         val previous = synchronized(lock) {
             val current = pendingReply
@@ -414,16 +424,12 @@ class CapriChatViewModel(
             current
         }
         previous?.cancel(true)
-        cancelInFlightClient()
+        // I/O (desconexiones) fuera de todo lock.
+        for (disconnect in desconexiones) {
+            disconnect()
+        }
         isWaiting.value = false
         return myGeneration
-    }
-
-    /** Cancela la petición HTTP en vuelo, si el cliente lo soporta. */
-    private fun cancelInFlightClient() {
-        if (rawClient is CapriHttpClient) {
-            rawClient.cancelPending()
-        }
     }
 
     /**

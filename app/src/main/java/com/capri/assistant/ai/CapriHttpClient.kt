@@ -120,6 +120,15 @@ class CapriHttpClient(
     @Volatile
     internal var requestPrecondition: (() -> Boolean)? = null
 
+    /**
+     * Costura de PRUEBA (solo tests): entrada de
+     * [markPendingCancels], ANTES de adquirir su monitor interno.
+     * Cuando el ViewModel registra la cancelación dentro de su
+     * sección atómica, esta costura se ejecuta con el monitor
+     * COMPARTIDO ya retenido. Nunca se asigna en producción.
+     */
+    internal var testHookBeforeMarkCancels: (() -> Unit)? = null
+
     // Costuras de PRUEBA (solo tests): pausas deterministas para
     // reproducir carreras de revocación. Nunca se asignan en
     // producción.
@@ -248,8 +257,32 @@ class CapriHttpClient(
      * [java.util.concurrent.CancellationException], y toda
      * llamada que aún no haya transmitido se aborta sin enviar
      * nada (ver [cancelCount] y el permiso de inicio de escritura).
+     *
+     * Fase 1 ([markPendingCancels], bajo el monitor compartido:
+     * estado) + fase 2 (desconexiones: I/O fuera de todo lock).
      */
     fun cancelPending() {
+        for (disconnect in markPendingCancels()) {
+            disconnect()
+        }
+    }
+
+    /**
+     * Fase de ESTADO de la cancelación: incrementa el contador y
+     * marca las llamadas en vuelo (cancelled, ARMED→ABORTED) en la
+     * MISMA sección crítica que la precondición de inicio de
+     * solicitud y que el permiso de escritura. Devuelve las
+     * acciones de desconexión (I/O), que el llamador debe ejecutar
+     * FUERA de todo lock.
+     *
+     * El ViewModel la invoca dentro de su sección atómica de
+     * invalidación del turno: invalidación y marca quedan
+     * serializadas y ninguna solicitud puede autorizar su escritura
+     * entre ambas.
+     */
+    internal fun markPendingCancels(): List<() -> Unit> {
+        // Costura de prueba: entrada, ANTES del monitor interno.
+        testHookBeforeMarkCancels?.invoke()
         val calls = synchronized(coordinator.monitor) {
             // El incremento y las marcas ocurren en el MISMO monitor
             // que el cambio de consentimiento y la concesión del
@@ -265,10 +298,9 @@ class CapriHttpClient(
             }
             snapshot
         }
-        // I/O (disconnect) fuera de cualquier lock.
-        for (call in calls) {
-            call.connection.disconnect()
-        }
+        // I/O (disconnect) fuera de cualquier lock: se devuelve como
+        // acción para que el llamador lo ejecute cuando proceda.
+        return calls.map { call -> { call.connection.disconnect() } }
     }
 
     // ---------------------------------------------------------------

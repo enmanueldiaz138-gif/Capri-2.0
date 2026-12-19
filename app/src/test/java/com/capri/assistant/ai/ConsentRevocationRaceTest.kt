@@ -978,6 +978,169 @@ class ConsentRevocationRaceTest {
     }
 
     // ---------------------------------------------------------------
+    // 18. CASO F — STOP entre la invalidación del turno y la marca
+    //     de cancelación: el inicio de escritura jamás se autoriza
+    // ---------------------------------------------------------------
+
+    @Test
+    fun stopEntreInvalidacionYMarcaNoAutorizaElInicioDeEscritura() {
+        val worker = worker()
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        var hiloRespuesta: Thread? = null
+        val ejecutor = Executor { runnable ->
+            hiloRespuesta = Thread(runnable, "capri-reply").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        val viewModel = CapriChatViewModel(aiClientOverride = client, executor = ejecutor)
+        viewModel.grantExternalConsent()
+
+        // (1-2) La solicitud supera la precondición, captura el
+        // contador y se PAUSA justo antes del permiso de escritura.
+        val enEscritura = CountDownLatch(1)
+        val liberarEscritura = CountDownLatch(1)
+        val autorizado = CountDownLatch(1)
+        client.testHookBeforeWriteAuthorize = {
+            enEscritura.countDown()
+            esperar(liberarEscritura)
+        }
+        client.testHookAfterWriteAuthorize = { autorizado.countDown() }
+
+        viewModel.sendMessage("hola")
+        assertTrue(enEscritura.await(3, TimeUnit.SECONDS))
+
+        // (3) STOP invalida la generación y se DETIENE en la
+        // entrada de markPendingCancels(): la marca de cancelación
+        // del cliente todavía NO se ha registrado. En la
+        // implementación correcta este punto se alcanza RETENIENDO
+        // el monitor compartido.
+        val enMarca = CountDownLatch(1)
+        val liberarMarca = CountDownLatch(1)
+        client.testHookBeforeMarkCancels = {
+            enMarca.countDown()
+            esperar(liberarMarca)
+        }
+        val hiloStop = Thread({ viewModel.stopActions() }, "Test stop").apply {
+            isDaemon = true
+            start()
+        }
+        assertTrue(enMarca.await(3, TimeUnit.SECONDS))
+
+        // (4) Se libera la solicitud con la marca aún pendiente:
+        // NO debe poder autorizar el inicio de escritura.
+        liberarEscritura.countDown()
+        assertFalse(
+            "La solicitud autorizó el inicio de escritura con el " +
+                "turno ya invalidado y la marca pendiente",
+            autorizado.await(1, TimeUnit.SECONDS)
+        )
+
+        // STOP completa la marca y ejecuta las desconexiones
+        // fuera de todo lock.
+        liberarMarca.countDown()
+        hiloStop.join(5_000)
+        assertFalse(hiloStop.isAlive)
+
+        val hilo = hiloRespuesta!!
+        hilo.join(5_000)
+        assertFalse(hilo.isAlive)
+
+        // (5) El servidor no recibió el cuerpo: ninguna captura
+        // contiene el mensaje de la solicitud cancelada (la conexión
+        // abortada puede registrar una captura vacía).
+        assertTrue(
+            "El cuerpo no debía llegar al servidor",
+            worker.capturedBodies.none { it.contains("\"message\":\"hola\"") }
+        )
+        assertEquals(2, viewModel.messages.size)
+
+        // (6) Una solicitud nueva después de STOP funciona con
+        // normalidad: el motor no queda bloqueado.
+        client.testHookBeforeWriteAuthorize = null
+        client.testHookAfterWriteAuthorize = null
+        client.testHookBeforeMarkCancels = null
+        viewModel.sendMessage("nueva")
+        val hiloNueva = hiloRespuesta!!
+        hiloNueva.join(5_000)
+        assertFalse(hiloNueva.isAlive)
+        assertEquals(4, viewModel.messages.size)
+        assertEquals("ok", viewModel.messages.last().text)
+        assertEquals(CapriReplyOrigin.AI_ENGINE, viewModel.messages.last().origin)
+        // Solo la solicitud nueva transmitió su mensaje (el texto
+        // "hola" puede viajar en el historial de la nueva petición,
+        // nunca como mensaje transmitido antes de tiempo).
+        assertEquals(1, worker.capturedBodies.count { it.isNotEmpty() })
+        assertTrue(
+            "La solicitud nueva debía transmitir su mensaje",
+            worker.capturedBodies.any { it.contains("\"message\":\"nueva\"") }
+        )
+    }
+
+    // ---------------------------------------------------------------
+    // 19. CASO F, en repetición: la carrera entre la invalidación y
+    //     la marca nunca autoriza la escritura
+    // ---------------------------------------------------------------
+
+    @Test
+    fun laCarreraInvalidacionMarcaEnRepeticionNuncaAutorizaLaEscritura() {
+        val worker = worker()
+        repeat(20) { iteracion ->
+            val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+            var hiloRespuesta: Thread? = null
+            val ejecutor = Executor { runnable ->
+                hiloRespuesta = Thread(runnable, "capri-reply").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+            val viewModel = CapriChatViewModel(aiClientOverride = client, executor = ejecutor)
+            viewModel.grantExternalConsent()
+
+            val enEscritura = CountDownLatch(1)
+            val liberarEscritura = CountDownLatch(1)
+            val autorizado = CountDownLatch(1)
+            client.testHookBeforeWriteAuthorize = {
+                enEscritura.countDown()
+                esperar(liberarEscritura)
+            }
+            client.testHookAfterWriteAuthorize = { autorizado.countDown() }
+
+            viewModel.sendMessage("hola")
+            assertTrue(enEscritura.await(3, TimeUnit.SECONDS))
+
+            val enMarca = CountDownLatch(1)
+            val liberarMarca = CountDownLatch(1)
+            client.testHookBeforeMarkCancels = {
+                enMarca.countDown()
+                esperar(liberarMarca)
+            }
+            val hiloStop = Thread({ viewModel.stopActions() }, "Test stop").apply {
+                isDaemon = true
+                start()
+            }
+            assertTrue(enMarca.await(3, TimeUnit.SECONDS))
+
+            liberarEscritura.countDown()
+            assertFalse(
+                "Escritura autorizada con marca pendiente " +
+                    "(iteración $iteracion)",
+                autorizado.await(300, TimeUnit.MILLISECONDS)
+            )
+
+            liberarMarca.countDown()
+            hiloStop.join(5_000)
+            val hilo = hiloRespuesta!!
+            hilo.join(5_000)
+            assertFalse("Tarea sin terminar (iteración $iteracion)", hilo.isAlive)
+            assertEquals(2, viewModel.messages.size)
+        }
+        assertTrue(
+            worker.capturedBodies.none { it.contains("\"message\":\"hola\"") }
+        )
+    }
+
+    // ---------------------------------------------------------------
     // Utilidades
     // ---------------------------------------------------------------
 
