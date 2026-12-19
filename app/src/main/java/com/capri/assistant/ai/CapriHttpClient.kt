@@ -105,6 +105,21 @@ class CapriHttpClient(
     @Volatile
     internal var sendGuard: (() -> Long)? = null
 
+    /**
+     * Precondición de SOLICITUD por turno (cancelación del turno).
+     * La ViewModel la instala para que una tarea cuyo turno ya fue
+     * cancelado (STOP, sustitución o limpieza de sesión) jamás
+     * comience una llamada nueva. Se evalúa en el MISMO paso
+     * crítico que la captura del contador de cancelaciones (el
+     * inicio real de la llamada, bajo el monitor del coordinador):
+     * o el turno ya está cancelado y la solicitud no llega a
+     * iniciarse, o la llamada se inicia antes y queda cubierta por
+     * el mecanismo de cancelación en vuelo. Si no está asignada
+     * (usos directos del cliente), no restringe nada.
+     */
+    @Volatile
+    internal var requestPrecondition: (() -> Boolean)? = null
+
     // Costuras de PRUEBA (solo tests): pausas deterministas para
     // reproducir carreras de revocación. Nunca se asignan en
     // producción.
@@ -166,11 +181,20 @@ class CapriHttpClient(
         val payload = CapriAiJson.encodeRequest(request).toByteArray(Charsets.UTF_8)
         var call: Call? = null
         try {
-            // El contador de cancelaciones se captura AL INICIO:
-            // cualquier cancelPending() posterior (incluida una
-            // revocación de consentimiento) se detecta por la
-            // diferencia, incluso si llega antes del registro.
-            val cancelsAtEntry = cancelCount.get()
+            // El contador de cancelaciones se captura AL INICIO y en
+            // el MISMO paso crítico (monitor del coordinador) que la
+            // precondición del turno y que las marcas de
+            // cancelPending(): la llamada queda linealizada como
+            // "iniciada antes" (toda cancelación posterior se detecta
+            // por la diferencia del contador) o "iniciada después" (y
+            // entonces la precondición ya ve el turno cancelado y la
+            // solicitud NO llega a iniciarse jamás).
+            val cancelsAtEntry = synchronized(coordinator.monitor) {
+                if (requestPrecondition?.invoke() == false) {
+                    throw CancellationException("Turno obsoleto: solicitud cancelada")
+                }
+                cancelCount.get()
+            }
 
             // Punto atómico del consentimiento: marca la solicitud
             // como iniciada, devuelve su BOLETO (la generación de

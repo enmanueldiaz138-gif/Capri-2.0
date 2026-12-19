@@ -883,6 +883,101 @@ class ConsentRevocationRaceTest {
     }
 
     // ---------------------------------------------------------------
+    // 16. CASO B — STOP después de validar la generación y antes de
+    //     entrar al gate: la solicitud jamás se inicia
+    // ---------------------------------------------------------------
+
+    @Test
+    fun stopDespuesDeValidarYAntesDelGateNoTransmiteElCuerpo() {
+        val worker = worker()
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        var hiloRespuesta: Thread? = null
+        val ejecutor = Executor { runnable ->
+            hiloRespuesta = Thread(runnable, "capri-reply").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        val viewModel = CapriChatViewModel(aiClientOverride = client, executor = ejecutor)
+        viewModel.grantExternalConsent()
+
+        // Costura DESPUÉS de validar la generación e inmediatamente
+        // antes de entrar al gate de consentimiento.
+        val enCostura = CountDownLatch(1)
+        val liberarCostura = CountDownLatch(1)
+        viewModel.testHookBeforeGateEntry = {
+            enCostura.countDown()
+            esperar(liberarCostura)
+        }
+
+        viewModel.sendMessage("hola")
+        assertTrue(enCostura.await(3, TimeUnit.SECONDS))
+
+        // STOP completo (turno cancelado + cancelación del cliente)
+        // con la tarea aún ANTES del gate.
+        viewModel.stopActions()
+        liberarCostura.countDown()
+
+        val hilo = hiloRespuesta!!
+        hilo.join(5_000)
+        assertFalse("La tarea debía terminar", hilo.isAlive)
+
+        // La solicitud jamás se transmitió y nada se publicó.
+        assertTrue(
+            "El cuerpo no debía llegar al servidor",
+            worker.capturedBodies.none { it.contains("hola") }
+        )
+        assertEquals(2, viewModel.messages.size)
+    }
+
+    // ---------------------------------------------------------------
+    // 17. CASO E — STOP en las dos ventanas, en repetición
+    // ---------------------------------------------------------------
+
+    @Test
+    fun stopEnLasDosVentanasEnRepeticionNuncaIniciaLaTransmision() {
+        val worker = worker()
+        repeat(20) { iteracion ->
+            val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+            var hiloRespuesta: Thread? = null
+            val ejecutor = Executor { runnable ->
+                hiloRespuesta = Thread(runnable, "capri-reply").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+            val viewModel = CapriChatViewModel(aiClientOverride = client, executor = ejecutor)
+            viewModel.grantExternalConsent()
+
+            val enCostura = CountDownLatch(1)
+            val liberarCostura = CountDownLatch(1)
+            if (iteracion % 2 == 0) {
+                // Ventana ANTES de validar la generación (Caso A).
+                viewModel.testHookBeforeExternalRequest = {
+                    enCostura.countDown()
+                    esperar(liberarCostura)
+                }
+            } else {
+                // Ventana DESPUÉS de validar y antes del gate (Caso B).
+                viewModel.testHookBeforeGateEntry = {
+                    enCostura.countDown()
+                    esperar(liberarCostura)
+                }
+            }
+
+            viewModel.sendMessage("hola")
+            assertTrue(enCostura.await(3, TimeUnit.SECONDS))
+            viewModel.stopActions()
+            liberarCostura.countDown()
+            val hilo = hiloRespuesta!!
+            hilo.join(5_000)
+            assertFalse("La tarea debía terminar (iteración $iteracion)", hilo.isAlive)
+            assertEquals(2, viewModel.messages.size)
+        }
+        assertTrue(worker.capturedBodies.none { it.contains("hola") })
+    }
+
+    // ---------------------------------------------------------------
     // Utilidades
     // ---------------------------------------------------------------
 

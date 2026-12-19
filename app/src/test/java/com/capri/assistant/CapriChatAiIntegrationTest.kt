@@ -385,6 +385,90 @@ class CapriChatAiIntegrationTest {
     }
 
     // ---------------------------------------------------------------
+    // 13. Caso C — STOP durante una solicitud ya iniciada: se
+    //     solicita su cancelación y la respuesta antigua jamás se
+    //     publica
+    // ---------------------------------------------------------------
+
+    @Test
+    fun stopDuranteUnaSolicitudIniciadaCancelaYNoPublicaRespuestaAntigua() {
+        val gate = CountDownLatch(1)
+        val fake = GatedClient(gate, AiResult.Success("respuesta antigua"))
+        var hiloRespuesta: Thread? = null
+        val ejecutor = Executor { runnable ->
+            hiloRespuesta = Thread(runnable, "capri-reply").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        val viewModel = vmAutorizado(fake, executor = ejecutor)
+
+        viewModel.sendMessage("hola")
+        // La solicitud COMENZÓ legítimamente (ya está dentro del
+        // cliente) cuando llega STOP.
+        assertTrue(fake.started.await(3, TimeUnit.SECONDS))
+        viewModel.stopActions()
+        gate.countDown()
+        assertTrue(fake.finished.await(3, TimeUnit.SECONDS))
+
+        val hilo = hiloRespuesta!!
+        hilo.join(5_000)
+        assertFalse("La tarea debía terminar", hilo.isAlive)
+
+        // La cancelación se solicitó y la respuesta antigua jamás
+        // aparece como respuesta válida de Capri.
+        assertTrue(viewModel.status.value.contains("cancelada"))
+        assertEquals(2, viewModel.messages.size)
+        assertTrue(viewModel.messages.none { it.text == "respuesta antigua" })
+    }
+
+    // ---------------------------------------------------------------
+    // 14. Caso D — un turno nuevo tras STOP funciona y no hereda la
+    //     cancelación del turno anterior
+    // ---------------------------------------------------------------
+
+    @Test
+    fun unTurnoNuevoTrasStopNoHeredaLaCancelacionDelAnterior() {
+        val gate = CountDownLatch(1)
+        val fake = FirstGatedClient(
+            gate,
+            AiResult.Success("antigua no publicada"),
+            AiResult.Success("nueva ok")
+        )
+        val hilos = mutableListOf<Thread>()
+        val ejecutor = Executor { runnable ->
+            val hilo = Thread(runnable, "capri-reply").apply {
+                isDaemon = true
+                start()
+            }
+            synchronized(hilos) { hilos.add(hilo) }
+        }
+        val viewModel = vmAutorizado(fake, executor = ejecutor)
+
+        viewModel.sendMessage("primera")
+        assertTrue(fake.started.await(3, TimeUnit.SECONDS))
+
+        // Se cancela el turno anterior…
+        viewModel.stopActions()
+        gate.countDown()
+        assertTrue(fake.finished.await(3, TimeUnit.SECONDS))
+
+        // …y un turno nuevo funciona con normalidad.
+        viewModel.sendMessage("segunda")
+        val copia = synchronized(hilos) { hilos.toList() }
+        for (hilo in copia) hilo.join(5_000)
+        for (hilo in copia) assertFalse("Tarea sin terminar", hilo.isAlive)
+
+        // Solo la respuesta del turno nuevo se publica: el turno
+        // cancelado no hereda la cancelación ni deja resultados.
+        val respuestas = viewModel.messages.filter { it.author == ChatAuthor.CAPRI }
+        assertEquals(2, respuestas.size)
+        assertEquals("nueva ok", respuestas.last().text)
+        assertEquals(CapriReplyOrigin.AI_ENGINE, respuestas.last().origin)
+        assertTrue(viewModel.messages.none { it.text.contains("antigua") })
+    }
+
+    // ---------------------------------------------------------------
     // Utilidades
     // ---------------------------------------------------------------
 

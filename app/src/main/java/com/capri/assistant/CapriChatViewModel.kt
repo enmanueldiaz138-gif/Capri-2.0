@@ -162,6 +162,23 @@ class CapriChatViewModel(
     private val turnGeneration = ThreadLocal<Long?>()
 
     /**
+     * Monitor COMPARTIDO con la capa de transmisión (el del
+     * coordinador del consentimiento cuando hay cliente HTTP real):
+     * el "kill" del turno ([supersedePending]) y la precondición
+     * que autoriza el inicio de una solicitud se excluyen
+     * mutuamente sobre este ÚNICO monitor. Sin coordinadores
+     * independientes: no hay orden de adquisición que invertir.
+     */
+    private val turnMonitor: Any =
+        (rawClient as? CapriHttpClient)?.coordinator?.monitor ?: Any()
+
+    /** ¿El turno del hilo actual sigue siendo el vigente? */
+    private fun turnIsCurrent(): Boolean {
+        val mine = turnGeneration.get()
+        return mine != null && mine == generation.get()
+    }
+
+    /**
      * Costura de PRUEBA (solo tests): punto inmediatamente ANTES
      * de iniciar la solicitud externa ([CapriAiClient.ask]), para
      * reproducir la ventana entre el inicio de la tarea y la
@@ -169,11 +186,29 @@ class CapriChatViewModel(
      */
     internal var testHookBeforeExternalRequest: (() -> Unit)? = null
 
+    /**
+     * Costura de PRUEBA (solo tests): punto DESPUÉS de validar la
+     * generación del turno e inmediatamente ANTES de entrar al gate
+     * de consentimiento. Reproduce la ventana entre la comprobación
+     * de generación y la entrada al cliente. Nunca se asigna en
+     * producción.
+     */
+    internal var testHookBeforeGateEntry: (() -> Unit)? = null
+
     private val lock = Any()
     private var pendingReply: FutureTask<*>? = null
 
     init {
         addGreeting()
+        // La precondición por turno se instala en el cliente de
+        // transmisión real: su validación ocurre en el inicio real
+        // de cada solicitud (atómica con el contador de
+        // cancelaciones), cerrando la ventana entre la
+        // comprobación de generación y la entrada al cliente.
+        val raw = rawClient
+        if (raw is CapriHttpClient) {
+            raw.requestPrecondition = { turnIsCurrent() }
+        }
     }
 
     private fun addGreeting() {
@@ -366,7 +401,13 @@ class CapriChatViewModel(
      * quedan invalidados.
      */
     private fun supersedePending(): Long {
-        val myGeneration = generation.incrementAndGet()
+        // El "kill" del turno ocurre sobre el MISMO monitor que la
+        // precondición de inicio de solicitud (CapriHttpClient.ask):
+        // o la solicitud ya validó su turno (y se cancela en vuelo),
+        // o el kill va primero (y la solicitud jamás se inicia).
+        val myGeneration = synchronized(turnMonitor) {
+            generation.incrementAndGet()
+        }
         val previous = synchronized(lock) {
             val current = pendingReply
             pendingReply = null
@@ -496,14 +537,24 @@ class CapriChatViewModel(
     ) : CapriAiClient {
         override fun ask(request: AiRequest): AiResult {
             // Costura de prueba: punto inmediatamente ANTES de
-            // client.ask(). La comprobación va DESPUÉS, para que
-            // una cancelación durante la costura se detecte.
+            // validar la generación. La comprobación va DESPUÉS,
+            // para que una cancelación durante la costura se
+            // detecte (Caso A).
             testHookBeforeExternalRequest?.invoke()
 
-            val mine = turnGeneration.get()
-            if (mine == null || mine != generation.get()) {
+            // Comprobación temprana del turno: fallo rápido. La
+            // protección que CIERRA la carrera vive en el inicio
+            // real de la solicitud (CapriHttpClient.ask, atómica
+            // con la captura del contador de cancelaciones).
+            if (!turnIsCurrent()) {
                 throw CancellationException("Turno obsoleto: solicitud externa cancelada")
             }
+
+            // Costura de prueba: después de validar y justo antes
+            // de entrar al gate (Caso B). Una cancelación aquí debe
+            // impedir que la solicitud se inicie.
+            testHookBeforeGateEntry?.invoke()
+
             return gate.ask(request)
         }
     }
