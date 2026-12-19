@@ -202,10 +202,22 @@ export async function handleRequest(request, env, deps = {}) {
   }
 
   // ── Llamada a Grok y respuesta del contrato ───────────────────
+  //
+  // CONTRATO DE RESPUESTA UNIFICADO con la app Android
+  // (CapriAiJson.parseReply): {"reply", "model", "origin"}.
+  // `origin` distingue el motor real: SOLO un texto generado por
+  // Grok se etiqueta como "grok". Cualquier fallback se etiqueta
+  // con otro origen ("fallback", …) y la app NUNCA lo presenta
+  // como respuesta del motor externo (lo rechaza como Success y
+  // muestra su propio fallback local con etiqueta LOCAL).
   const result = await callGrok(messages, env, { fetch: doFetch });
 
   if (result.ok) {
-    return respond(200, { text: result.text });
+    return respond(200, {
+      reply: result.text,
+      model: result.model,
+      origin: 'grok'
+    });
   }
 
   switch (result.code) {

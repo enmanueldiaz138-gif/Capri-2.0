@@ -72,7 +72,7 @@ const fakeGrok = {
 
 // ── SOLICITUDES VÁLIDAS ─────────────────────────────────────────
 
-test('solicitud válida devuelve 200 con el texto del motor', async () => {
+test('solicitud válida devuelve 200 con el contrato unificado de la app', async () => {
 
   const response = await post(JSON.stringify({
     message: 'hola',
@@ -82,7 +82,17 @@ test('solicitud válida devuelve 200 con el texto del motor', async () => {
 
   assert.equal(response.status, 200);
   const body = await response.json();
-  assert.equal(body.text, 'hola desde grok');
+
+  // CONTRATO UNIFICADO con la app Android (CapriAiJson.parseReply):
+  // {"reply", "model", "origin"}. Solo un texto real de Grok se
+  // etiqueta como "grok".
+  assert.deepEqual(
+    Object.keys(body).sort(),
+    ['model', 'origin', 'reply']
+  );
+  assert.equal(body.reply, 'hola desde grok');
+  assert.equal(body.model, BASE_ENV.GROK_MODEL);
+  assert.equal(body.origin, 'grok');
 
   // Las respuestas nunca se cachean.
   assert.equal(response.headers.get('Cache-Control'), 'no-store');

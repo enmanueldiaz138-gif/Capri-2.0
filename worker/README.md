@@ -17,7 +17,7 @@ pruebas se ejecutan con `node --test` (Node ≥ 20).
 ┌────────────────────┐   POST / (JSON)    ┌──────────────────────┐   POST /v1/chat/completions   ┌──────────┐
 │ App Android CAPRI  │ ─────────────────▶ │ capri-grok-bridge    │ ────────────────────────────▶ │ Grok API │
 │ (Etapa 3, futuro)  │ ◀───────────────── │ (este Worker)        │ ◀──────────────────────────── │ (xAI)    │
-└────────────────────┘  {"text"}/{"error"}└──────────────────────┘   solo texto                   └──────────┘
+└────────────────────┘  {"reply","model","origin"} / {"error"}└──────────────────────┘   solo texto                   └──────────┘
 ```
 
 | Módulo | Responsabilidad |
@@ -78,7 +78,7 @@ contrato se validan de forma estricta.
 
 | Caso | Estado | Cuerpo |
 |---|---|---|
-| Éxito | `200` | `{"text": "..."}` (no vacío, ≤ 4000 caracteres) |
+| Éxito | `200` | `{"reply": "...", "model": "...", "origin": "grok"}` (contrato unificado con `CapriAiJson.parseReply`; `reply` no vacío, ≤ 4000 caracteres; SOLO texto real de Grok se etiqueta `"origin": "grok"`) |
 | Solicitud fuera de contrato | `400` | `{"error": "bad_request", "field": "message"\|"history"\|"context"\|"body"}` (solo el nombre del campo, nunca valores) |
 | Método no permitido | `405` | `{"error": "method_not_allowed"}` |
 | Cuerpo excesivo | `413` | `{"error": "payload_too_large"}` |
@@ -93,12 +93,13 @@ contrato se validan de forma estricta.
 | Respuesta de Grok > 4000 car. | `502` | `{"error": "response_too_long"}` (se **rechaza**, nunca se trunca) |
 | Fallo de configuración del Worker | `500` | `{"error": "internal_error"}` (genérico, sin detalles) |
 
-**Mapeo RECOMENDADO hacia `AiResult` (para el futuro cliente
-Android de la Etapa 3), sin cambiar el contrato:**
+**Mapeo hacia `AiResult` (implementado por el cliente Android
+`CapriHttpClient` sobre este contrato):**
 
 | Respuesta del Worker | `AiResult` |
 |---|---|
-| `200 {"text"}` | `Success(text)` |
+| `200 {"reply","model","origin":"grok"}` | `Success(reply)` |
+| `200` con `origin` distinto de `"grok"` (p. ej. un fallback) | `InvalidResponse` (nunca se presenta como motor externo) |
 | `504 upstream_timeout` | `Timeout` |
 | `502 upstream_error` | `NetworkError` |
 | `502 invalid_response\|empty_response\|response_too_long` | `InvalidResponse` |
@@ -296,13 +297,13 @@ npx wrangler deploy
 curl -s -X POST "https://<tu-worker>.workers.dev/" \
   -H "Content-Type: application/json" \
   -d '{"message":"hola"}'
-#    Con token → {"text":"..."} y COMPROBAR la cabecera
-#    x-zero-data-retention (paso 5):
+#    Con token → {"reply":"...","model":"...","origin":"grok"} y
+#    COMPROBAR la cabecera x-zero-data-retention (paso 5):
 curl -s -i -X POST "https://<tu-worker>.workers.dev/" \
   -H "Content-Type: application/json" \
   -H "X-Capri-Token: <APP_TOKEN>" \
   -d '{"message":"responde solo: ok"}'
-# → {"text":"ok"} + cabecera x-zero-data-retention: true|false
+# → {"reply":"ok","model":"...","origin":"grok"} + cabecera x-zero-data-retention: true|false
 
 # 9. Configuración adicional recomendada en el panel de
 #    Cloudflare (autorización aparte): reglas WAF / Rate

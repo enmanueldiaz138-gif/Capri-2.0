@@ -28,7 +28,10 @@ const DEFAULT_MAX_TOKENS = 2048;
 
 /**
  * Resultado de la llamada:
- *   {ok: true, text} | {ok: false, code: ERROR_CODES.*}
+ *   {ok: true, text, model} | {ok: false, code: ERROR_CODES.*}
+ *
+ * `model` es el modelo REALMENTE usado en la solicitud (para que el
+ * Worker pueda etiquetarlo en la respuesta sin adivinar).
  */
 
 /**
@@ -39,7 +42,7 @@ const DEFAULT_MAX_TOKENS = 2048;
  *   (GROK_API_KEY, GROK_API_URL, GROK_MODEL, GROK_TIMEOUT_MS,
  *   GROK_MAX_TOKENS).
  * @param {{fetch: typeof fetch}} deps dependencias inyectables.
- * @returns {Promise<{ok: true, text: string} | {ok: false, code: string}>}
+ * @returns {Promise<{ok: true, text: string, model: string} | {ok: false, code: string}>}
  */
 export async function callGrok(messages, env, deps) {
 
@@ -65,8 +68,10 @@ export async function callGrok(messages, env, deps) {
     ? parseInt(env.GROK_MAX_TOKENS, 10)
     : DEFAULT_MAX_TOKENS;
 
+  const model = env.GROK_MODEL || DEFAULT_MODEL;
+
   const body = JSON.stringify({
-    model: env.GROK_MODEL || DEFAULT_MODEL,
+    model,
     messages,
     max_tokens: maxTokens
     // Sin herramientas, sin acciones, sin almacenamiento: el
@@ -139,5 +144,5 @@ export async function callGrok(messages, env, deps) {
     return { ok: false, code: ERROR_CODES.EMPTY_RESPONSE };
   }
 
-  return { ok: true, text };
+  return { ok: true, text, model };
 }

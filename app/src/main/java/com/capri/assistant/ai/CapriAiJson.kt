@@ -29,7 +29,7 @@ internal object CapriAiJson {
 
     /**
      * Codifica la petición del contrato:
-     * `{"message": "...", "history": [{"role": "...", "content": "..."}], "context": "..."}`.
+     * `{"message": "...", "history": [{"author": "USER"|"CAPRI", "text": "..."}], "context": "..."}`.
      *
      * Según los contratos de Etapa 1: el historial se limita a
      * [MAX_HISTORY_TURNS] turnos (los más recientes) y cada turno
@@ -42,8 +42,8 @@ internal object CapriAiJson {
         out.append(",\"history\":[")
         history.forEachIndexed { index, turn ->
             if (index > 0) out.append(',')
-            out.append("{\"role\":").append(quote(roleOf(turn)))
-            out.append(",\"content\":")
+            out.append("{\"author\":").append(quote(authorOf(turn)))
+            out.append(",\"text\":")
                 .append(quote(turn.text.take(MAX_TURN_LENGTH)))
                 .append('}')
         }
@@ -65,9 +65,9 @@ internal object CapriAiJson {
         return Reply(reply, model, origin)
     }
 
-    private fun roleOf(turn: AiTurn): String = when (turn.author) {
-        AiTurnAuthor.USER -> "user"
-        AiTurnAuthor.CAPRI -> "assistant"
+    private fun authorOf(turn: AiTurn): String = when (turn.author) {
+        AiTurnAuthor.USER -> "USER"
+        AiTurnAuthor.CAPRI -> "CAPRI"
     }
 
     /** Serializa una cadena JSON con escapes completos. */

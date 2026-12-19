@@ -43,9 +43,11 @@ export const MAX_BODY_BYTES = 131072;
 // Cuerpo: { "error": "<código>" } y opcionalmente { "field": "..." }
 // (nunca valores, credenciales ni detalles internos).
 //
-// Mapeo RECOMENDADO hacia AiResult (Etapa 1) para el futuro
-// cliente Android (Etapa 3):
-//   200 {"text"}                        → AiResult.Success(text)
+// Mapeo hacia AiResult (Etapa 1) implementado por el cliente
+// Android (CapriHttpClient):
+//   200 {"reply","model","origin":"grok"} → AiResult.Success(reply)
+//       (origin distinto de "grok" → InvalidResponse: un fallback
+//       jamás se presenta como motor externo)
 //   504 upstream_timeout                → AiResult.Timeout
 //   502 upstream_error                  → AiResult.NetworkError
 //   502 invalid_response|empty_response

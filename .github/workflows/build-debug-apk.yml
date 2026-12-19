@@ -20,6 +20,13 @@ jobs:
           java-version: 17
           cache: gradle
 
+      # Node para la prueba de integración app ↔ Worker
+      # (WorkerIntegrationTest lanza el manejador real del Worker).
+      - name: Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
       - name: Validar Gradle Wrapper
         uses: gradle/actions/wrapper-validation@v6
 

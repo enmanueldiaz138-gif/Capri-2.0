@@ -70,8 +70,8 @@ class CapriHttpClientTest {
         assertEquals("token-de-prueba", worker.capturedHeaders["x-capri-token"])
         assertEquals(
             "{\"message\":\"hola\",\"history\":" +
-                "[{\"role\":\"user\",\"content\":\"previo\"}," +
-                "{\"role\":\"assistant\",\"content\":\"respuesta previa\"}]," +
+                "[{\"author\":\"USER\",\"text\":\"previo\"}," +
+                "{\"author\":\"CAPRI\",\"text\":\"respuesta previa\"}]," +
                 "\"context\":\"IDENTIDAD: Capri\"}",
             worker.capturedBody
         )
@@ -346,15 +346,15 @@ class CapriHttpClientTest {
 
         // Se envían exactamente MAX_HISTORY_TURNS turnos: los más
         // recientes (se descartan los tres primeros de 13).
-        assertEquals(MAX_HISTORY_TURNS, worker.capturedBody.split("\"role\"").size - 1)
-        assertFalse(worker.capturedBody.contains("\"content\":\"turno-0\""))
-        assertFalse(worker.capturedBody.contains("\"content\":\"turno-1\""))
-        assertFalse(worker.capturedBody.contains("\"content\":\"turno-2\""))
-        assertTrue(worker.capturedBody.contains("\"content\":\"turno-3\""))
-        assertTrue(worker.capturedBody.contains("\"content\":\"turno-11\""))
+        assertEquals(MAX_HISTORY_TURNS, worker.capturedBody.split("\"author\"").size - 1)
+        assertFalse(worker.capturedBody.contains("\"text\":\"turno-0\""))
+        assertFalse(worker.capturedBody.contains("\"text\":\"turno-1\""))
+        assertFalse(worker.capturedBody.contains("\"text\":\"turno-2\""))
+        assertTrue(worker.capturedBody.contains("\"text\":\"turno-3\""))
+        assertTrue(worker.capturedBody.contains("\"text\":\"turno-11\""))
         // El último turno se trunca a MAX_TURN_LENGTH caracteres.
         val contenidoUltimo = worker.capturedBody
-            .substringAfterLast("\"content\":\"")
+            .substringAfterLast("\"text\":\"")
             .substringBefore("\"}")
         assertEquals(MAX_TURN_LENGTH, contenidoUltimo.length)
     }

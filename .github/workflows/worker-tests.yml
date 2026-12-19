@@ -5,6 +5,9 @@ name: Worker tests
 
 on:
   workflow_dispatch:
+  # Cada PR ejecuta las pruebas del Worker (requisito de cierre de
+  # la Etapa 5): un fallo en cualquiera de ellas tumba el CI.
+  pull_request:
   push:
     paths:
       - 'worker/**'
