@@ -3,7 +3,19 @@ package com.capri.assistant.core
 
 import java.util.UUID
 
+import com.capri.assistant.CapriMood
+import com.capri.assistant.CapriPersonality as CapriVoice
+import com.capri.assistant.ai.AiRequest
+import com.capri.assistant.ai.AiResult
+import com.capri.assistant.ai.AiTurn
+import com.capri.assistant.ai.AiTurnAuthor
+import com.capri.assistant.ai.CapriAiClient
+import com.capri.assistant.ai.CapriReplyOrigin
+import com.capri.assistant.ai.MAX_REPLY_LENGTH
+import com.capri.assistant.ai.MAX_HISTORY_TURNS
+import com.capri.assistant.ai.MAX_TURN_LENGTH
 import com.capri.assistant.values.CapriValues
+import kotlin.coroutines.cancellation.CancellationException
 import com.capri.assistant.personality.CapriPersonality
 import com.capri.assistant.reasoning.CapriReasoning
 import com.capri.assistant.reasoning.CapriAnalysis
@@ -31,13 +43,21 @@ import com.capri.assistant.context.CapriContextEntry
 import com.capri.assistant.context.ContextType
 
 /**
- * CAPRI CORE 2.1
+ * CAPRI CORE 2.2
  *
  * Núcleo coordinador de los módulos de CAPRI.
  *
  * Centraliza el acceso a identidad, personalidad,
  * razonamiento, contexto, intereses, aprendizaje,
  * experiencias, iniciativa y actividades.
+ *
+ * Motor de inteligencia externo (Etapa 1: solo contratos):
+ * [aiClient] se inyecta por dependencia y está DESACTIVADO
+ * por defecto. Sin cliente, todo se genera con el motor local.
+ * Con cliente, el texto puede provenir del motor externo, pero
+ * el ánimo, la expresión, la seguridad y la autorización de
+ * acciones siguen siendo siempre decisiones locales, y cada
+ * respuesta indica su origen real ([CapriReplyOrigin]).
  *
  * No ejecuta tareas de fondo por sí mismo.
  * No aprende ni guarda experiencias automáticamente.
@@ -68,10 +88,41 @@ data class CapriConversationResult(
     val messageId: String,
     val reasoning: CapriAnalysis,
     val observation: ConversationObservation?,
-    val contextEntry: CapriContextEntry?
+    val contextEntry: CapriContextEntry?,
+    val expression: CapriExpressionState
 )
 
-class CapriCore {
+/**
+ * UNA SOLA RESPUESTA por turno de conversación.
+ *
+ * Contiene la voz de la personalidad (texto + estado de ánimo)
+ * y la expresión visual ya reconciliada por el núcleo, de modo
+ * que nunca existen dos respuestas independientes que puedan
+ * contradecirse.
+ */
+data class CapriTurn(
+    val messageId: String,
+    val replyText: String,
+    val mood: CapriMood,
+    val expression: CapriExpressionState,
+    val reasoning: CapriAnalysis,
+    val observation: ConversationObservation?,
+    val contextEntry: CapriContextEntry?,
+    /**
+     * Origen real del texto de la respuesta.
+     * Un fallback local jamás se etiqueta como AI_ENGINE.
+     */
+    val origin: CapriReplyOrigin = CapriReplyOrigin.LOCAL_ENGINE
+)
+
+class CapriCore(
+    /**
+     * Motor de inteligencia externo opcional.
+     * DESACTIVADO por defecto (null): la conexión real se
+     * inyectará en una etapa posterior (futuro Grok vía Worker).
+     */
+    private val aiClient: CapriAiClient? = null
+) {
 
     // IDENTIDAD
 
@@ -156,8 +207,265 @@ class CapriCore {
             messageId = messageId,
             reasoning = reasoning,
             observation = observation,
-            contextEntry = contextEntry
+            contextEntry = contextEntry,
+            expression = selectExpression(message, reasoning)
         )
+    }
+
+    /**
+     * CORE decide la expresión visual a partir del contexto
+     * y de la intención detectada. No depende de respuestas
+     * locales antiguas ni de la respuesta del servidor.
+     */
+    private fun selectExpression(
+        message: String,
+        reasoning: CapriAnalysis
+    ): CapriExpressionState {
+        val text = message.trim().lowercase()
+            .replace("á", "a")
+            .replace("é", "e")
+            .replace("í", "i")
+            .replace("ó", "o")
+            .replace("ú", "u")
+
+        return when {
+            text.isBlank() ->
+                CapriExpressionState.NORMAL
+
+            listOf(
+                "sorprendeme", "no puede ser", "increible",
+                "wow", "enserio", "de verdad?"
+            ).any { text.contains(it) } ->
+                CapriExpressionState.SURPRISED
+
+            listOf(
+                "hola", "buenas", "gracias", "genial",
+                "perfecto", "excelente", "jaj", "listo"
+            ).any { text.contains(it) } ->
+                CapriExpressionState.HAPPY
+
+            listOf(
+                "estoy triste", "me siento mal", "estoy frustrado",
+                "estoy frustrada", "me preocupa", "tengo miedo",
+                "estoy cansado", "estoy cansada", "no funciona",
+                "fallo", "error", "me molesta"
+            ).any { text.contains(it) } ->
+                CapriExpressionState.THINKING
+
+            reasoning.intent == com.capri.assistant.reasoning.CapriIntent.RESEARCH ->
+                CapriExpressionState.THINKING
+
+            reasoning.intent == com.capri.assistant.reasoning.CapriIntent.CREATIVE_TASK ->
+                CapriExpressionState.CURIOUS
+
+            reasoning.intent == com.capri.assistant.reasoning.CapriIntent.QUESTION ->
+                CapriExpressionState.CURIOUS
+
+            text.contains("capri") || text.contains("ayudame") ->
+                CapriExpressionState.CURIOUS
+
+            else ->
+                CapriExpressionState.NORMAL
+        }
+    }
+
+    /**
+     * FLUJO ÚNICO DE RESPUESTA.
+     *
+     * Procesa un mensaje de extremo a extremo:
+     * 1. El núcleo analiza (razonamiento, observación, contexto)
+     *    y propone la expresión visual.
+     * 2. La personalidad de CAPRI genera su respuesta local
+     *    (ánimo + texto de respaldo con su voz).
+     * 3. Si hay un motor de inteligencia inyectado, su texto
+     *    sustituye al local; ante cualquier fallo se usa el
+     *    respaldo local, etiquetado con su origen real.
+     * 4. El núcleo reconcilia la expresión final: el estado de
+     *    ánimo de la personalidad manda cuando es emocional; si es
+     *    NORMAL, decide el análisis. Ánimo, expresión, seguridad
+     *    y acciones SIEMPRE son decisiones locales.
+     *
+     * Devuelve UNA sola respuesta ([CapriTurn]): no existen dos
+     * generaciones independientes que puedan contradecirse.
+     * No aprende ni confirma nada automáticamente.
+     */
+    fun generateReply(
+        message: String,
+        messageId: String = UUID.randomUUID().toString()
+    ): CapriTurn? {
+
+        val result =
+            processIncomingMessage(message, messageId) ?: return null
+
+        // La voz de la personalidad (rasgos y estilo propios de CAPRI):
+        // fuente del ánimo y del texto de respaldo local.
+        val reply = CapriVoice.respond(message)
+
+        // Expresión final reconciliada por el núcleo (control local).
+        val finalExpression =
+            reconcileExpression(result.expression, reply.mood)
+
+        // Motor de inteligencia externo (desactivado si no hay
+        // cliente inyectado). Fallback honesto: sin texto externo
+        // válido, la respuesta es local y así se etiqueta.
+        val aiText = requestAiText(message, result)
+
+        val replyText = aiText ?: reply.text
+
+        // La respuesta de CAPRI queda en el contexto temporal.
+        registerContext(
+            id = UUID.randomUUID().toString(),
+            content = replyText,
+            type = ContextType.CAPRI_RESPONSE,
+            importance = 4
+        )
+
+        return CapriTurn(
+            messageId = result.messageId,
+            replyText = replyText,
+            mood = reply.mood,
+            expression = finalExpression,
+            reasoning = result.reasoning,
+            observation = result.observation,
+            contextEntry = result.contextEntry,
+            origin = if (aiText != null) {
+                CapriReplyOrigin.AI_ENGINE
+            } else {
+                CapriReplyOrigin.LOCAL_ENGINE
+            }
+        )
+    }
+
+    /**
+     * Consulta al motor de inteligencia externo, si está inyectado.
+     *
+     * DESACTIVADO por defecto: sin cliente, siempre devuelve null
+     * y la respuesta se genera con el motor local de Capri.
+     *
+     * Cualquier fallo — timeout, red, HTTP, respuesta inválida,
+     * texto vacío, texto por encima de [MAX_REPLY_LENGTH] o
+     * excepción del cliente — cae al respaldo local, que NUNCA se
+     * etiqueta como respuesta del motor externo.
+     *
+     * La cancelación de una operación asíncrona ([CancellationException])
+     * NO se absorbe ni se convierte en fallback: se propaga al
+     * llamador.
+     */
+    private fun requestAiText(
+        message: String,
+        result: CapriConversationResult
+    ): String? {
+
+        val client = aiClient ?: return null
+
+        return try {
+            val aiResult = client.ask(
+                AiRequest(
+                    message = message,
+                    history = buildAiHistory(result),
+                    context = buildAssistantContext(result)
+                )
+            )
+
+            when (aiResult) {
+                is AiResult.Success -> {
+                    val text = aiResult.text
+
+                    if (text.length > MAX_REPLY_LENGTH) {
+                        // Una respuesta excesivamente grande es
+                        // inválida: se trata como InvalidResponse
+                        // y se usa el fallback local. Nunca llega
+                        // al chat.
+                        null
+                    } else {
+                        text.trim().takeIf { it.isNotBlank() }
+                    }
+                }
+
+                is AiResult.Timeout,
+                is AiResult.NetworkError,
+                is AiResult.HttpError,
+                is AiResult.InvalidResponse ->
+                    null
+            }
+        } catch (e: CancellationException) {
+            // La cancelación nunca se absorbe: se propaga.
+            throw e
+        } catch (e: Exception) {
+            // Un cliente defectuoso nunca rompe la conversación.
+            null
+        }
+    }
+
+    /**
+     * Historial VOLÁTIL del diálogo de la sesión actual, para dar
+     * continuidad a la petición al motor de inteligencia.
+     *
+     * Solo incluye turnos del diálogo (usuario y respuestas de
+     * Capri), en orden cronológico, limitado a [MAX_HISTORY_TURNS]
+     * turnos y [MAX_TURN_LENGTH] caracteres por turno. Excluye el
+     * mensaje actual (viaja por separado en `AiRequest.message`),
+     * las notas internas de Capri y cualquier dato de sesiones
+     * anteriores. No hay memoria permanente.
+     */
+    private fun buildAiHistory(
+        result: CapriConversationResult
+    ): List<AiTurn> {
+
+        val currentEntryId = result.contextEntry?.id
+
+        return getContext()
+            .filter {
+                it.id != currentEntryId &&
+                    (
+                        it.type == ContextType.USER_MESSAGE ||
+                            it.type == ContextType.CAPRI_RESPONSE
+                        )
+            }
+            .takeLast(MAX_HISTORY_TURNS)
+            .map {
+                AiTurn(
+                    author = if (it.type == ContextType.USER_MESSAGE) {
+                        AiTurnAuthor.USER
+                    } else {
+                        AiTurnAuthor.CAPRI
+                    },
+                    text = it.content.take(MAX_TURN_LENGTH)
+                )
+            }
+    }
+
+    /**
+     * Único árbitro de la expresión visual.
+     *
+     * Un estado de ánimo emocional de la personalidad es la señal
+     * más fuerte de la reacción de CAPRI y prevalece sobre el
+     * análisis; con ánimo NORMAL decide el análisis. Así la burbuja
+     * y el avatar nunca se contradicen.
+     */
+    private fun reconcileExpression(
+        analysisExpression: CapriExpressionState,
+        mood: CapriMood
+    ): CapriExpressionState = when (mood) {
+
+        CapriMood.HAPPY ->
+            CapriExpressionState.HAPPY
+
+        CapriMood.ANGRY ->
+            CapriExpressionState.ANGRY
+
+        CapriMood.SURPRISED ->
+            CapriExpressionState.SURPRISED
+
+        CapriMood.THINKING ->
+            CapriExpressionState.THINKING
+
+        CapriMood.CURIOUS ->
+            CapriExpressionState.CURIOUS
+
+        // Sin emoción declarada: decide el análisis del núcleo.
+        CapriMood.NORMAL ->
+            analysisExpression
     }
 
     /**
@@ -250,9 +558,10 @@ class CapriCore {
 
     // EXPRESIONES
 
+    @androidx.annotation.DrawableRes
     fun getExpressionImage(
         state: CapriExpressionState
-    ): String =
+    ): Int =
         CapriExpression.imageFor(state)
 
     fun getAvailableExpressions(): List<CapriExpressionState> =
@@ -355,12 +664,17 @@ class CapriCore {
             canPause
         )
 
+    /**
+     * Actualiza el estado de una tarea por identificador.
+     * Solo se modifica el estado: el resto de los datos
+     * de la tarea se conservan intactos.
+     */
     fun updateActivityTask(
-        task: CapriActivityTask,
+        id: String,
         newStatus: CapriTaskStatus
-    ): CapriActivityTask =
+    ): CapriActivityTask? =
         CapriActivity.updateStatus(
-            task,
+            id,
             newStatus
         )
 
@@ -375,6 +689,21 @@ class CapriCore {
 
     fun failActivityTask(id: String) =
         CapriActivity.failTask(id)
+
+    /**
+     * STOP: cancela una tarea que todavía no se ha ejecutado
+     * (PENDIENTE o PAUSA). Las tareas en ejecución deben
+     * pausarse primero; nunca se cancelan en caliente.
+     */
+    fun cancelActivityTask(id: String): CapriActivityTask? =
+        CapriActivity.cancelTask(id)
+
+    /**
+     * STOP: cancela todas las acciones pendientes que todavía
+     * no se hayan ejecutado. Devuelve el número de canceladas.
+     */
+    fun stopPendingActions(): Int =
+        CapriActivity.stopPendingTasks()
 
     fun getActivityTask(id: String): CapriActivityTask? =
         CapriActivity.getTask(id)
@@ -402,19 +731,24 @@ class CapriCore {
 
     // EXPERIENCIAS
 
+    /**
+     * Registra una experiencia como NO confirmada.
+     *
+     * La confirmación es una acción explícita y verificable
+     * del usuario: debe realizarse mediante [confirmExperience].
+     * Un parámetro programático nunca equivale a consentimiento.
+     */
     fun registerExperience(
         id: String,
         description: String,
         type: ExperienceType,
-        importance: Int = 5,
-        confirmed: Boolean = false
+        importance: Int = 5
     ): CapriExperienceEntry? =
         CapriExperience.register(
             id,
             description,
             type,
-            importance,
-            confirmed
+            importance
         )
 
     fun getExperiences(): List<CapriExperienceEntry> =
@@ -450,6 +784,86 @@ class CapriCore {
     fun getExperienceCount(): Int =
         CapriExperience.getExperienceCount()
 
+    /**
+     * Contexto OPERATIVO SEGURO que acompaña cada petición al
+     * modelo: identidad protegida, principios, personalidad,
+     * estilo, límites, intención y expresión.
+     *
+     * PRIVACIDAD: NO incluye datos personales (intereses,
+     * experiencias ni aprendizajes). El consentimiento para el
+     * aprendizaje local NO habilita el envío de esos datos a
+     * Cloudflare ni a Grok: permanecen en el dispositivo. La
+     * interfaz de consentimiento externo de la Etapa 5
+     * ([com.capri.assistant.ai.ConsentGatedClient] /
+     * [com.capri.assistant.ai.EXTERNAL_CONSENT_NOTICE]) autoriza
+     * ÚNICAMENTE el envío del mensaje y del historial al motor
+     * externo; la autorización explícita para transmitir datos
+     * personales sigue pendiente de una etapa posterior (M-3).
+     * No crea recuerdos ni aprende automáticamente.
+     */
+    fun buildAssistantContext(
+        result: CapriConversationResult
+    ): String = buildString {
+        appendLine("IDENTIDAD: ${getIdentity()}")
+        appendLine("PRINCIPIOS PROTEGIDOS: ${getProtectedPrinciples().joinToString("; ")}")
+        appendLine("RASGOS: ${getPersonalityTraits().joinToString("; ")}")
+        appendLine("ESTILO: ${getCommunicationStyle().joinToString("; ")}")
+        appendLine("REGLA DE PERSONALIDAD: ${getPersonalityRule()}")
+        appendLine("INTENCIÓN DETECTADA: ${result.reasoning.intent.name}")
+        appendLine("EXPRESIÓN VISUAL: ${result.expression.name}")
+        appendLine(
+            "LÍMITES: no afirmes tener conciencia humana, " +
+                "no inventes recuerdos ni experiencias y distingue hechos de hipótesis."
+        )
+    }
+
+    /**
+     * Contexto PERSONAL del usuario: intereses, experiencias
+     * confirmadas y aprendizajes.
+     *
+     * PRIVACIDAD: este bloque NUNCA se envía al motor externo
+     * (no forma parte de `AiRequest.context`). Se mantiene
+     * separado y disponible solo en el dispositivo para una
+     * futura etapa de consentimiento externo. Que el usuario
+     * haya confirmado un aprendizaje local no significa que
+     * autorice enviarlo a Cloudflare o a Grok.
+     */
+    fun buildPersonalContext(): String = buildString {
+        val interests = getActiveInterests().take(5)
+        if (interests.isNotEmpty()) {
+            appendLine(
+                "INTERESES ACTIVOS: " +
+                    interests.joinToString("; ") { "${it.name}: ${it.description}" }
+            )
+        }
+
+        val confirmedExperiences = getExperiences()
+            .filter { it.confirmed }
+            .takeLast(3)
+        if (confirmedExperiences.isNotEmpty()) {
+            appendLine(
+                "EXPERIENCIAS CONFIRMADAS: " +
+                    confirmedExperiences.joinToString("; ") { it.description }
+            )
+        }
+
+        // Una hipótesis nunca se presenta como hecho confirmado:
+        // cada aprendizaje se etiqueta con su nivel de evidencia.
+        val userLearnings = getUserLearnings()
+            .filter { it.status != LearningStatus.REJECTED }
+            .take(5)
+        if (userLearnings.isNotEmpty()) {
+            appendLine(
+                "APRENDIZAJES DEL USUARIO " +
+                    "(nivel de evidencia entre corchetes; " +
+                    "una hipótesis no es un hecho confirmado): " +
+                    userLearnings.joinToString("; ") {
+                        "[${it.status}] ${it.observation}"
+                    }
+            )
+        }
+    }
+
     // APRENDIZAJE DIRECTO CONTROLADO
 
     fun registerLearningObservation(
@@ -457,17 +871,24 @@ class CapriCore {
         evidenceId: String,
         subject: LearningSubject,
         observation: String,
+        userConfirmed: Boolean,
         containsPrivateData: Boolean = false,
         authorized: Boolean = false
-    ): CapriLearningEntry? =
-        CapriLearning.observe(
-            id,
-            evidenceId,
-            subject,
-            observation,
-            containsPrivateData,
-            authorized
+    ): CapriLearningEntry? {
+        // El análisis nunca equivale a consentimiento.
+        // Esta función solo debe llamarse después de una
+        // confirmación explícita en la interfaz.
+        if (!userConfirmed) return null
+
+        return CapriLearning.observe(
+            id = id,
+            evidenceId = evidenceId,
+            subject = subject,
+            observation = observation,
+            containsPrivateData = containsPrivateData,
+            authorized = authorized
         )
+    }
 
     fun getLearnings(): List<CapriLearningEntry> =
         CapriLearning.getAll()

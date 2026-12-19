@@ -4,6 +4,8 @@ package com.capri.assistant.conversation
 import java.text.Normalizer
 import java.util.Locale
 
+import com.capri.assistant.learning.LearningSubject
+
 /**
  * CAPRI CONVERSATION ANALYSIS 2.2
  *
@@ -31,7 +33,7 @@ enum class ConversationContext {
 
 data class ConversationObservation(
     val signal: ConversationSignal,
-    val subject: String,
+    val subject: LearningSubject,
     val evidence: String,
     val confidence: Int,
     val context: ConversationContext = ConversationContext.DIRECT
@@ -362,7 +364,7 @@ object CapriConversationAnalysis {
 
         return ConversationObservation(
             signal = signal,
-            subject = "USER",
+            subject = LearningSubject.USER,
             evidence = original,
             confidence = confidence,
             context = if (uncertain) {

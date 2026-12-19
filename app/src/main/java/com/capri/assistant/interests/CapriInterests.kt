@@ -10,6 +10,12 @@ package com.capri.assistant.interests
  * permanecen separados.
  *
  * Los cambios son temporales.
+ *
+ * Almacenamiento limitado:
+ * - Máximo [MAX_INTERESTS] intereses.
+ * - Máximo [MAX_EVIDENCE_PER_INTEREST] evidencias por interés.
+ * - Política de expulsión segura: los intereses iniciales y
+ *   los establecidos no se eliminan salvo última necesidad.
  */
 
 enum class InterestSource {
@@ -38,6 +44,9 @@ object CapriInterests {
 
     private const val DEVELOPING_THRESHOLD = 3
     private const val ESTABLISHED_THRESHOLD = 5
+
+    private const val MAX_INTERESTS = 50
+    private const val MAX_EVIDENCE_PER_INTEREST = 25
 
     private val initialInterests = listOf(
         CapriInterest(
@@ -167,6 +176,12 @@ object CapriInterests {
             return null
         }
 
+        // Un interés saturado no acepta más evidencias.
+        if (registeredEvidence.size > MAX_EVIDENCE_PER_INTEREST) {
+            registeredEvidence.remove(evidenceId)
+            return null
+        }
+
         val existing = interests.find {
             it.name.equals(name.trim(), ignoreCase = true)
         }
@@ -174,6 +189,14 @@ object CapriInterests {
         // Crear un interés nuevo en exploración.
 
         if (existing == null) {
+
+            // Expulsión segura si el almacén está lleno.
+            if (interests.size >= MAX_INTERESTS && !evictOne()) {
+                // Solo quedan intereses iniciales/establecidos:
+                // no se elimina ninguno; se rechaza el alta.
+                registeredEvidence.remove(evidenceId)
+                return null
+            }
 
             val newInterest = CapriInterest(
                 name = name.trim(),
@@ -192,6 +215,7 @@ object CapriInterests {
         // automáticamente por recibir evidencias.
 
         if (existing.status == InterestStatus.INACTIVE) {
+            registeredEvidence.remove(evidenceId)
             return null
         }
 
@@ -227,6 +251,38 @@ object CapriInterests {
             else ->
                 InterestStatus.EXPLORING
         }
+    }
+
+    /**
+     * Expulsión segura para dejar sitio a un interés nuevo.
+     *
+     * Orden: abandonados → en exploración con menos evidencia →
+     * en desarrollo. Los intereses iniciales y los establecidos
+     * se conservan.
+     */
+
+    private fun evictOne(): Boolean {
+
+        val target =
+            interests.firstOrNull {
+                it.status == InterestStatus.INACTIVE
+            }
+                ?: interests
+                    .filter {
+                        it.status == InterestStatus.EXPLORING &&
+                            it.source != InterestSource.INITIAL
+                    }
+                    .minByOrNull { it.evidenceCount }
+                ?: interests.firstOrNull {
+                    it.status == InterestStatus.DEVELOPING &&
+                        it.source != InterestSource.INITIAL
+                }
+                ?: return false
+
+        interests.remove(target)
+        evidenceIds.remove(target.name.trim().lowercase())
+
+        return true
     }
 
     // ABANDONO DE INTERESES
@@ -295,6 +351,10 @@ object CapriInterests {
             it.status != InterestStatus.INACTIVE
         }
 
+    @Synchronized
+    fun getMaximumInterests(): Int =
+        MAX_INTERESTS
+
     // LIMPIEZA
 
     @Synchronized
@@ -307,5 +367,17 @@ object CapriInterests {
         evidenceIds.clear()
 
         // Los intereses iniciales se conservan.
+    }
+
+    /**
+     * Restaura el estado inicial de fábrica:
+     * solo los intereses iniciales, sin evidencias.
+     */
+    @Synchronized
+    fun resetToInitial() {
+
+        interests.clear()
+        interests.addAll(initialInterests)
+        evidenceIds.clear()
     }
 }
