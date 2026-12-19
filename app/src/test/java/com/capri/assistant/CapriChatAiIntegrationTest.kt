@@ -337,6 +337,54 @@ class CapriChatAiIntegrationTest {
     }
 
     // ---------------------------------------------------------------
+    // 12. STOP antes de la solicitud externa: el turno obsoleto
+    //     jamás inicia la petición ni publica una respuesta
+    // ---------------------------------------------------------------
+
+    @Test
+    fun stopAntesDeLaSolicitudExternaNoIniciaPeticionNiPublicaRespuesta() {
+        val fake = ScriptedClient(AiResult.Success("no debía llegar"))
+        var hiloRespuesta: Thread? = null
+        val ejecutor = Executor { runnable ->
+            hiloRespuesta = Thread(runnable, "capri-reply").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        val viewModel = vmAutorizado(fake, executor = ejecutor)
+
+        // Costura inmediatamente ANTES de client.ask().
+        val enCostura = CountDownLatch(1)
+        val liberarCostura = CountDownLatch(1)
+        viewModel.testHookBeforeExternalRequest = {
+            enCostura.countDown()
+            esperar(liberarCostura)
+        }
+
+        viewModel.sendMessage("hola")
+        assertTrue("La tarea no alcanzó la costura", enCostura.await(3, TimeUnit.SECONDS))
+
+        // STOP con la tarea aún detenida en la costura.
+        viewModel.stopActions()
+
+        // Al liberar la costura, la tarea debe detectar que su
+        // generación ya no es la vigente y abortar SIN iniciar
+        // ninguna solicitud externa.
+        liberarCostura.countDown()
+        val hilo = hiloRespuesta!!
+        hilo.join(5_000)
+
+        assertFalse("La tarea debía terminar", hilo.isAlive)
+        assertTrue(
+            "El cliente externo no debía recibir solicitudes",
+            fake.requests.isEmpty()
+        )
+        // Ninguna respuesta antigua se publica: saludo + usuario.
+        assertEquals(2, viewModel.messages.size)
+        assertFalse(viewModel.isWaiting.value)
+    }
+
+    // ---------------------------------------------------------------
     // Utilidades
     // ---------------------------------------------------------------
 
@@ -357,6 +405,20 @@ class CapriChatAiIntegrationTest {
     /** Margen para que un resultado tardío intente publicarse. */
     private fun settle() {
         Thread.sleep(200)
+    }
+
+    /** Espera el latch sin rendirse ante interrupciones. */
+    private fun esperar(latch: CountDownLatch) {
+        var listo = false
+        while (!listo) {
+            try {
+                latch.await()
+                listo = true
+            } catch (_: InterruptedException) {
+                // La cancelación del turno interrumpe el hilo; la
+                // costura espera igualmente hasta la liberación.
+            }
+        }
     }
 
     /** Cliente guionizado: devuelve los resultados en orden. */

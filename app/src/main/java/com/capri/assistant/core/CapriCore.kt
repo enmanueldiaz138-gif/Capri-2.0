@@ -793,9 +793,13 @@ class CapriCore(
      * experiencias ni aprendizajes). El consentimiento para el
      * aprendizaje local NO habilita el envío de esos datos a
      * Cloudflare ni a Grok: permanecen en el dispositivo. La
-     * autorización externa explícita es de una etapa posterior
-     * (interfaz de consentimiento externo, todavía no
-     * implementada). No crea recuerdos ni aprende automáticamente.
+     * interfaz de consentimiento externo de la Etapa 5
+     * ([com.capri.assistant.ai.ConsentGatedClient] /
+     * [com.capri.assistant.ai.EXTERNAL_CONSENT_NOTICE]) autoriza
+     * ÚNICAMENTE el envío del mensaje y del historial al motor
+     * externo; la autorización explícita para transmitir datos
+     * personales sigue pendiente de una etapa posterior (M-3).
+     * No crea recuerdos ni aprende automáticamente.
      */
     fun buildAssistantContext(
         result: CapriConversationResult

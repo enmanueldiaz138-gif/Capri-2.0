@@ -6,6 +6,8 @@ import android.os.Looper
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
+import com.capri.assistant.ai.AiRequest
+import com.capri.assistant.ai.AiResult
 import com.capri.assistant.ai.CapriAiClient
 import com.capri.assistant.ai.CapriAiConfig
 import com.capri.assistant.ai.CapriEngine
@@ -128,7 +130,9 @@ class CapriChatViewModel(
     /** Hay cliente externo disponible (endpoint configurado o inyectado). */
     val externalAvailable: Boolean = rawClient != null
 
-    val core = CapriCore(aiClient = aiClient)
+    val core = CapriCore(
+        aiClient = aiClient?.let { gate -> GenerationGuardedClient(gate) }
+    )
 
     val messages = mutableStateListOf<ChatMessage>()
 
@@ -146,6 +150,24 @@ class CapriChatViewModel(
 
     /** Generación actual: los resultados antiguos se descartan. */
     private val generation = AtomicLong(0)
+
+    /**
+     * Generación del turno EN CURSO por hilo de ejecución. Cada
+     * tarea de respuesta publica aquí su generación antes de
+     * llamar a [CapriCore.generateReply]; la solicitud externa se
+     * rechaza si esa generación ya no es la vigente (STOP,
+     * sustitución o limpieza de sesión). Así una tarea cancelada
+     * u obsoleta jamás inicia una petición externa.
+     */
+    private val turnGeneration = ThreadLocal<Long?>()
+
+    /**
+     * Costura de PRUEBA (solo tests): punto inmediatamente ANTES
+     * de iniciar la solicitud externa ([CapriAiClient.ask]), para
+     * reproducir la ventana entre el inicio de la tarea y la
+     * petición. Nunca se asigna en producción.
+     */
+    internal var testHookBeforeExternalRequest: (() -> Unit)? = null
 
     private val lock = Any()
     private var pendingReply: FutureTask<*>? = null
@@ -197,20 +219,29 @@ class CapriChatViewModel(
         }
 
         val task = FutureTask<Void?>({
-            val turn = try {
-                core.generateReply(trimmed)
-            } catch (cancelled: CancellationException) {
-                // Cancelación propagada hasta aquí: el turno se
-                // abandona sin publicarse (sin fallback).
-                null
-            } catch (unexpected: Exception) {
-                // Un fallo inesperado jamás rompe la sesión.
-                null
-            }
-            if (turn != null) {
-                publishTurn(turn, myGeneration)
-            } else {
-                clearWaiting(myGeneration)
+            // Publica la generación de ESTE turno: la solicitud
+            // externa se rechaza si, al llegar a ella, el turno ya
+            // fue sustituido, cancelado por STOP o descartado por
+            // una limpieza de sesión.
+            turnGeneration.set(myGeneration)
+            try {
+                val turn = try {
+                    core.generateReply(trimmed)
+                } catch (cancelled: CancellationException) {
+                    // Cancelación propagada hasta aquí: el turno se
+                    // abandona sin publicarse (sin fallback).
+                    null
+                } catch (unexpected: Exception) {
+                    // Un fallo inesperado jamás rompe la sesión.
+                    null
+                }
+                if (turn != null) {
+                    publishTurn(turn, myGeneration)
+                } else {
+                    clearWaiting(myGeneration)
+                }
+            } finally {
+                turnGeneration.remove()
             }
             null
         }, null)
@@ -441,6 +472,39 @@ class CapriChatViewModel(
         }.isSuccess
         if (!posted) {
             block()
+        }
+    }
+
+    /**
+     * DECORADOR DE GENERACIÓN del motor externo. Vive entre
+     * [CapriCore] y el gate de consentimiento y comprueba, en el
+     * punto inmediatamente anterior a iniciar la solicitud
+     * ([CapriAiClient.ask]), que el turno que la solicita sigue
+     * siendo el vigente. Un turno obsoleto (STOP, sustitución o
+     * limpieza de sesión) termina en [CancellationException] SIN
+     * llegar al cliente: ni se transmite nada, ni se publica un
+     * resultado antiguo, ni la cancelación se convierte en un
+     * fallback que parezca válido.
+     *
+     * No añade locks: solo lee el contador de generación
+     * (atómico) y el ThreadLocal del turno. Las protecciones de
+     * consentimiento del coordinador se conservan intactas en el
+     * gate decorado.
+     */
+    private inner class GenerationGuardedClient(
+        private val gate: CapriAiClient
+    ) : CapriAiClient {
+        override fun ask(request: AiRequest): AiResult {
+            // Costura de prueba: punto inmediatamente ANTES de
+            // client.ask(). La comprobación va DESPUÉS, para que
+            // una cancelación durante la costura se detecte.
+            testHookBeforeExternalRequest?.invoke()
+
+            val mine = turnGeneration.get()
+            if (mine == null || mine != generation.get()) {
+                throw CancellationException("Turno obsoleto: solicitud externa cancelada")
+            }
+            return gate.ask(request)
         }
     }
 }
