@@ -3,6 +3,7 @@ package com.capri.assistant.ai
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -131,5 +132,45 @@ class CapriAiContractTest {
         fake.defaultResult = AiResult.NetworkError
 
         assertSame(AiResult.NetworkError, fake.ask(AiRequest("x")))
+    }
+
+    // ---------------------------------------------------------------
+    // Contrato de respuesta {"reply","model","origin"}: `model` es
+    // OBLIGATORIO y debe ser una cadena no vacía ni en blanco.
+    // ---------------------------------------------------------------
+
+    @Test
+    fun parseRechazaRespuestaSinModel() {
+        assertNull(CapriAiJson.parseReply("""{"reply":"hola","origin":"grok"}"""))
+    }
+
+    @Test
+    fun parseRechazaModelVacio() {
+        assertNull(CapriAiJson.parseReply("""{"reply":"hola","model":"","origin":"grok"}"""))
+    }
+
+    @Test
+    fun parseRechazaModelSoloEspacios() {
+        assertNull(CapriAiJson.parseReply("""{"reply":"hola","model":"   ","origin":"grok"}"""))
+    }
+
+    @Test
+    fun parseRechazaModelNumerico() {
+        assertNull(CapriAiJson.parseReply("""{"reply":"hola","model":42,"origin":"grok"}"""))
+    }
+
+    @Test
+    fun parseRechazaModelNull() {
+        assertNull(CapriAiJson.parseReply("""{"reply":"hola","model":null,"origin":"grok"}"""))
+    }
+
+    @Test
+    fun parseAceptaRespuestaConModelTextual() {
+        val reply = CapriAiJson
+            .parseReply("""{"reply":"hola","model":"grok-4.7","origin":"grok"}""")
+        assertNotNull("Una respuesta completa con model textual debe aceptarse", reply)
+        assertEquals("hola", reply!!.reply)
+        assertEquals("grok-4.7", reply.model)
+        assertEquals("grok", reply.origin)
     }
 }

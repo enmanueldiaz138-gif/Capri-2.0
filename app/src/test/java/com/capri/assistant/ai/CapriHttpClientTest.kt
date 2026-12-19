@@ -326,6 +326,19 @@ class CapriHttpClientTest {
         assertTrue(result is AiResult.InvalidResponse)
     }
 
+    @Test
+    fun respuestaFallbackConModelValidoSigueSinSerExitoExterno() {
+        // Contrato COMPLETO y válido (incluido model no vacío), pero
+        // origin ≠ grok: jamás se acepta como éxito del motor
+        // externo (honestidad de origen intacta tras la validación
+        // estricta de model).
+        val worker = worker(
+            body = """{"reply":"texto del fallback","model":"grok-4","origin":"fallback"}"""
+        )
+        val result = client(worker).ask(AiRequest(message = "hola"))
+        assertTrue(result is AiResult.InvalidResponse)
+    }
+
     // ---------------------------------------------------------------
     // Contrato de historial (Etapa 1): tope y truncado
     // ---------------------------------------------------------------

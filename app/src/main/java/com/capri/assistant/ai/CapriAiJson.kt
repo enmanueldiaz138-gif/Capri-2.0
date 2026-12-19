@@ -54,14 +54,18 @@ internal object CapriAiJson {
 
     /**
      * Analiza la respuesta del Worker. Devuelve `null` si el JSON
-     * está malformado o no cumple el esquema (faltan `reply` u
-     * `origin`, o los tipos no son cadenas).
+     * está malformado o no cumple el esquema: faltan `reply`,
+     * `model` u `origin`, o los tipos no son cadenas, o `model`
+     * está vacío o en blanco. El contrato exige los TRES campos
+     * (`{"reply","model","origin"}`); no se aceptan respuestas
+     * incompletas ni se sustituyen campos por valores por defecto.
      */
     fun parseReply(json: String): Reply? {
         val root = parse(json) as? Map<*, *> ?: return null
         val reply = root["reply"] as? String ?: return null
         val origin = root["origin"] as? String ?: return null
-        val model = root["model"] as? String ?: ""
+        val model = root["model"] as? String ?: return null
+        if (model.isBlank()) return null
         return Reply(reply, model, origin)
     }
 
