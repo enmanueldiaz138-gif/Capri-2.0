@@ -683,6 +683,206 @@ class ConsentRevocationRaceTest {
     }
 
     // ---------------------------------------------------------------
+    // 13. CASO A — revocación y NUEVA concesión durante la solicitud:
+    //     el boleto antiguo nunca se rehabilita
+    // ---------------------------------------------------------------
+
+    @Test
+    fun revocacionYReconcesionNoRehabilitanLaSolicitudAntigua() {
+        val worker = worker()
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val gated = ConsentGatedClient(client)
+        gated.grant()
+
+        val escritorEnVentana = CountDownLatch(1)
+        val liberarEscritor = CountDownLatch(1)
+        val consentCambiado = CountDownLatch(1)
+        val liberarRevocacion = CountDownLatch(1)
+        var autorizacionConcedida = false
+        client.testHookBeforeWriteAuthorize = {
+            escritorEnVentana.countDown()
+            esperar(liberarEscritor)
+        }
+        client.testHookAfterWriteAuthorize = { autorizacionConcedida = true }
+        client.coordinator.testHookAfterConsentChange = {
+            consentCambiado.countDown()
+            esperar(liberarRevocacion)
+        }
+
+        val (hilo, resultado) = lanzarAsk(gated)
+        assertTrue(escritorEnVentana.await(3, TimeUnit.SECONDS))
+
+        // La revocación invalida el boleto (epoch++) y se DETIENE
+        // antes de completar cancelPending().
+        val revocador = Thread({ gated.revoke() }, "Test revoke").apply {
+            isDaemon = true
+            start()
+        }
+        assertTrue(consentCambiado.await(3, TimeUnit.SECONDS))
+
+        // NUEVA concesión antes de completar la cancelación del
+        // cliente: el estado global vuelve a estar concedido…
+        gated.grant()
+        assertTrue(gated.isGranted())
+
+        // …pero la solicitud antigua intenta continuar con un boleto
+        // OBSOLETO: su autorización debe rechazarse (es la única vía
+        // de rechazo posible aquí: cancelPending() no ha corrido y el
+        // contador no ha cambiado).
+        liberarEscritor.countDown()
+        hilo.join(5_000)
+
+        assertFalse("La llamada debía terminar", hilo.isAlive)
+        assertTrue(
+            "Debía terminar en cancelación, llegó: ${resultado.get()}",
+            resultado.get() is CancellationException
+        )
+        assertFalse(
+            "La autorización con boleto obsoleto debía rechazarse",
+            autorizacionConcedida
+        )
+
+        liberarRevocacion.countDown()
+        revocador.join(5_000)
+        assertFalse(revocador.isAlive)
+
+        assertTrue(worker.bodyProcessed.await(3, TimeUnit.SECONDS))
+        assertTrue(
+            "El cuerpo antiguo no debía llegar al servidor",
+            worker.capturedBodies.none { it.contains("hola") }
+        )
+        assertTrue(gated.lastOutcome is ExternalOutcome.Cancelled)
+
+        // CASO B: la nueva concesión permite una solicitud NUEVA con
+        // boleto vigente — el motor externo no queda bloqueado.
+        client.testHookBeforeWriteAuthorize = null
+        client.testHookAfterWriteAuthorize = null
+        val (hiloNueva, resultadoNueva) = lanzarAsk(gated)
+        hiloNueva.join(5_000)
+        assertFalse(hiloNueva.isAlive)
+        assertTrue(
+            "La solicitud nueva debía transmitirse: ${resultadoNueva.get()}",
+            resultadoNueva.get() is AiResult.Success
+        )
+    }
+
+    // ---------------------------------------------------------------
+    // 14. CASO A, nivel ViewModel: ninguna respuesta obsoleta se
+    //     publica tras revocar y conceder de nuevo
+    // ---------------------------------------------------------------
+
+    @Test
+    fun revocacionYReconcesionNoPublicanRespuestasAntiguas() {
+        val worker = worker()
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        var hiloRespuesta: Thread? = null
+        val ejecutor = Executor { runnable ->
+            val tarea = runnable as FutureTask<*>
+            hiloRespuesta = Thread(tarea, "capri-reply").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        val viewModel = CapriChatViewModel(
+            aiClientOverride = client,
+            executor = ejecutor
+        )
+        viewModel.grantExternalConsent()
+
+        val escritorEnVentana = CountDownLatch(1)
+        val liberarEscritor = CountDownLatch(1)
+        val consentCambiado = CountDownLatch(1)
+        val liberarRevocacion = CountDownLatch(1)
+        var autorizacionConcedida = false
+        client.testHookBeforeWriteAuthorize = {
+            escritorEnVentana.countDown()
+            esperar(liberarEscritor)
+        }
+        client.testHookAfterWriteAuthorize = { autorizacionConcedida = true }
+        client.coordinator.testHookAfterConsentChange = {
+            consentCambiado.countDown()
+            esperar(liberarRevocacion)
+        }
+
+        viewModel.sendMessage("hola")
+        assertTrue(escritorEnVentana.await(3, TimeUnit.SECONDS))
+
+        val revocador = Thread({
+            viewModel.revokeExternalConsent()
+        }, "Test revoke").apply { isDaemon = true; start() }
+        assertTrue(consentCambiado.await(3, TimeUnit.SECONDS))
+
+        // Nueva concesión con la revocación aún incompleta.
+        viewModel.grantExternalConsent()
+        assertTrue(viewModel.externalConsent.value)
+
+        liberarEscritor.countDown()
+        val hilo = hiloRespuesta!!
+        hilo.join(5_000)
+
+        assertFalse("La generación debía terminar", hilo.isAlive)
+        assertFalse(
+            "La autorización con boleto obsoleto debía rechazarse",
+            autorizacionConcedida
+        )
+
+        liberarRevocacion.countDown()
+        revocador.join(5_000)
+        assertFalse(revocador.isAlive)
+
+        // Ninguna respuesta obsoleta se publica jamás.
+        assertEquals(2, viewModel.messages.size)
+        assertTrue(viewModel.messages.none { it.origin != null })
+    }
+
+    // ---------------------------------------------------------------
+    // 15. CASO D — revocar y conceder de nuevo, en repetición
+    // ---------------------------------------------------------------
+
+    @Test
+    fun revocarYConcederEnRepeticionMantieneLosBoletosInvalidos() {
+        val worker = worker()
+        repeat(10) {
+            val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+            val gated = ConsentGatedClient(client)
+            gated.grant()
+
+            val escritorEnVentana = CountDownLatch(1)
+            val liberarEscritor = CountDownLatch(1)
+            val consentCambiado = CountDownLatch(1)
+            val liberarRevocacion = CountDownLatch(1)
+            var autorizacionConcedida = false
+            client.testHookBeforeWriteAuthorize = {
+                escritorEnVentana.countDown()
+                esperar(liberarEscritor)
+            }
+            client.testHookAfterWriteAuthorize = { autorizacionConcedida = true }
+            client.coordinator.testHookAfterConsentChange = {
+                consentCambiado.countDown()
+                esperar(liberarRevocacion)
+            }
+
+            val (hilo, resultado) = lanzarAsk(gated)
+            assertTrue(escritorEnVentana.await(3, TimeUnit.SECONDS))
+            val revocador = Thread({ gated.revoke() }, "Test revoke").apply {
+                isDaemon = true
+                start()
+            }
+            assertTrue(consentCambiado.await(3, TimeUnit.SECONDS))
+            gated.grant()
+            liberarEscritor.countDown()
+            hilo.join(5_000)
+            assertFalse(hilo.isAlive)
+            assertTrue(resultado.get() is CancellationException)
+            assertFalse(autorizacionConcedida)
+            liberarRevocacion.countDown()
+            revocador.join(5_000)
+            assertFalse(revocador.isAlive)
+        }
+        assertTrue(worker.capturedBodies.none { it.contains("hola") })
+    }
+
+    // ---------------------------------------------------------------
     // Utilidades
     // ---------------------------------------------------------------
 

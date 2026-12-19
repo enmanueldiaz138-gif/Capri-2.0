@@ -92,16 +92,18 @@ class CapriHttpClient(
 
     /**
      * Guardia de transmisión (consentimiento externo). Se invoca
-     * al inicio de [ask], ANTES de abrir la conexión, y su
-     * comprobación + marca de "solicitud iniciada" es atómica
-     * respecto de la revocación. Si lanza
+     * al inicio de [ask], ANTES de abrir la conexión; comprueba y
+     * marca la solicitud como iniciada de forma atómica respecto
+     * de la revocación, y devuelve el BOLETO de consentimiento de
+     * la solicitud (el epoch que autorizó su inicio), que se
+     * conserva en la [Call] hasta que termina. Si lanza
      * [CancellationException], no se transmite nada.
      *
      * Solo lo asigna [ConsentGatedClient]; en su ausencia no hay
      * guardia.
      */
     @Volatile
-    internal var sendGuard: (() -> Unit)? = null
+    internal var sendGuard: (() -> Long)? = null
 
     // Costuras de PRUEBA (solo tests): pausas deterministas para
     // reproducir carreras de revocación. Nunca se asignan en
@@ -136,7 +138,15 @@ class CapriHttpClient(
     internal var testHookDuringWrite: (() -> Unit)? = null
 
     /** Llamada HTTP en vuelo, para poder cancelarla. */
-    private class Call(val connection: HttpURLConnection) {
+    private class Call(
+        val connection: HttpURLConnection,
+        /**
+         * Boleto de consentimiento de ESTA solicitud: el epoch que
+         * autorizó su inicio. La autorización de escritura exige que
+         * siga vigente ([ConsentTransmissionCoordinator.keepsOriginalConsent]).
+         */
+        val consentTicket: Long?
+    ) {
         @Volatile
         var cancelled: Boolean = false
 
@@ -163,11 +173,13 @@ class CapriHttpClient(
             val cancelsAtEntry = cancelCount.get()
 
             // Punto atómico del consentimiento: marca la solicitud
-            // como iniciada y la aborta si hubo revocación.
-            sendGuard?.invoke()
+            // como iniciada, devuelve su BOLETO (la generación de
+            // consentimiento que autorizó el inicio) y la aborta si
+            // hubo revocación.
+            val consentTicket: Long? = sendGuard?.invoke()
             testHookAfterGuard?.invoke()
 
-            call = openCall(payload.size)
+            call = openCall(payload.size, consentTicket)
             testHookAfterRegister?.invoke()
 
             checkNotCancelled(call, cancelsAtEntry)
@@ -239,7 +251,7 @@ class CapriHttpClient(
     // Internos
     // ---------------------------------------------------------------
 
-    private fun openCall(contentLength: Int): Call {
+    private fun openCall(contentLength: Int, consentTicket: Long?): Call {
         val connection = target.openConnection() as HttpURLConnection
         connection.requestMethod = "POST"
         connection.doOutput = true
@@ -252,7 +264,7 @@ class CapriHttpClient(
             connection.setRequestProperty("X-Capri-Token", appToken)
         }
         connection.setFixedLengthStreamingMode(contentLength)
-        val call = Call(connection)
+        val call = Call(connection, consentTicket)
         synchronized(coordinator.monitor) { activeCalls.add(call) }
         return call
     }
@@ -330,8 +342,10 @@ class CapriHttpClient(
             // El consentimiento y el estado de la llamada se comprueban
             // en el MISMO paso crítico que el cambio de consentimiento
             // (monitor del coordinador): orden inequívoco, sin ventana
-            // entre la revocación y esta autorización.
-            val revocado = coordinator.isConsentRevoked() ||
+            // entre la revocación y esta autorización. El boleto de la
+            // solicitud debe seguir vigente: una revocación seguida de
+            // una nueva concesión NUNCA rehabilita esta solicitud.
+            val revocado = !coordinator.keepsOriginalConsent(call.consentTicket) ||
                 call.cancelled || cancelCount.get() != cancelsAtEntry
             val concedido = !revocado &&
                 call.writeStartState.compareAndSet(WRITE_ARMED, WRITE_AUTHORIZED)

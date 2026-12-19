@@ -211,10 +211,11 @@ class ConsentGatedClient(
     /**
      * Punto CRÍTICO de la sincronización: comprueba el
      * consentimiento y marca la solicitud como iniciada en un
-     * solo paso. Si la revocación llegó primero, se aborta sin
-     * transmitir nada.
+     * solo paso, devolviendo su BOLETO (la generación de
+     * consentimiento que autorizó el inicio). Si la revocación
+     * llegó primero, se aborta sin transmitir nada.
      */
-    private fun markTransmission() {
-        coordinator.markTransmission(ticket.get())
+    private fun markTransmission(): Long {
+        return coordinator.markTransmission(ticket.get())
     }
 }
