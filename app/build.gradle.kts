@@ -9,7 +9,9 @@ android {
     buildToolsVersion = "34.0.0"
 
     defaultConfig {
-        applicationId = "com.capri.assistant"
+        // applicationId lo declara cada flavor (dimensión environment):
+        //   dev        -> com.capri.assistant.dev  ("CAPRI Dev")
+        //   production -> com.capri.assistant      ("CAPRI")
         minSdk = 31
         // targetSdk alineado con compileSdk (requisito de Play Store
         // desde 2024). La app no usa APIs afectadas por los cambios
@@ -18,6 +20,30 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "2.0-etapa2"
+    }
+
+    // ETAPA 9.5 — variantes Dev / Production. Ambas compilan el
+    // mismo código, conservan el motor local y la conexión externa
+    // DESACTIVADA: los valores de conexión se inyectan por variante
+    // como BuildConfig y en el repositorio permanecen SIEMPRE
+    // vacíos (sin endpoints, tokens, claves ni secretos).
+    flavorDimensions += "environment"
+
+    productFlavors {
+        create("dev") {
+            dimension = "environment"
+            applicationId = "com.capri.assistant.dev"
+            resValue("string", "app_name", "CAPRI Dev")
+            buildConfigField("String", "CAPRI_ENDPOINT", "\"\"")
+            buildConfigField("String", "CAPRI_APP_TOKEN", "\"\"")
+        }
+        create("production") {
+            dimension = "environment"
+            applicationId = "com.capri.assistant"
+            resValue("string", "app_name", "CAPRI")
+            buildConfigField("String", "CAPRI_ENDPOINT", "\"\"")
+            buildConfigField("String", "CAPRI_APP_TOKEN", "\"\"")
+        }
     }
 
     compileOptions {
@@ -31,6 +57,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {
