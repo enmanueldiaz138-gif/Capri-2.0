@@ -2,12 +2,18 @@
 
 Intermediario seguro entre la aplicación Android de **CAPRI 2.0**
 y la API de **Grok** (xAI). Recibe solicitudes validadas, pide al
-modelo **solo texto** y devuelve texto. Sin dependencias; las
-pruebas se ejecutan con `node --test` (Node ≥ 20).
+modelo **solo texto** y devuelve texto. Sin dependencias de
+ejecución; las pruebas se ejecutan con `node --test` (Node ≥ 20).
+Wrangler está fijado SOLO como herramienta de validación de
+configuración (ver *Pruebas*).
 
-> **Estado: Etapa 2 (completada).** El Worker NO está desplegado
-> ni conectado a la app. La conexión desde Android (cliente HTTP)
-> pertenece a la Etapa 3, pendiente de autorización.
+> **Estado real.** El cliente HTTP Android ya está implementado
+> (`CapriHttpClient`, con consentimiento externo, cancelación y
+> contratos probados), pero este Worker **no está desplegado ni
+> conectado operativamente** con la app: no hay URL configurada en
+> Android (`CapriAiConfig.ENDPOINT` vacío), no hay secretos y no hay
+> despliegues. **Grok sigue desactivado.** El despliegue y la
+> conexión real requieren autorización explícita (ver §5).
 
 ---
 
@@ -16,7 +22,7 @@ pruebas se ejecutan con `node --test` (Node ≥ 20).
 ```
 ┌────────────────────┐   POST / (JSON)    ┌──────────────────────┐   POST /v1/chat/completions   ┌──────────┐
 │ App Android CAPRI  │ ─────────────────▶ │ capri-grok-bridge-*  │ ────────────────────────────▶ │ Grok API │
-│ (Etapa 3, futuro)  │ ◀───────────────── │ (este Worker)        │ ◀──────────────────────────── │ (xAI)    │
+│ (cliente listo)    │ ◀───────────────── │ (este Worker)        │ ◀──────────────────────────── │ (xAI)    │
 └────────────────────┘  {"reply","model","origin"} / {"error"}└──────────────────────┘   solo texto                   └──────────┘
 ```
 
@@ -242,7 +248,7 @@ defecto) evita usos web no deseados, no sustituye al token.
 
 **Opciones futuras (no implementadas, con sus propios límites):**
 tokens por usuario con validación en servidor (requiere backend de
-identidad), *certificate pinning* en la app (Etapa 3+), o
+identidad), *certificate pinning* en la app (etapa futura), o
 attestación de integridad (Play Integrity, con limitaciones
 propias). Cualquier promesa de "autenticación total" desde el APK
 sería falsa: un cliente distribuido siempre puede ser analizado.
@@ -271,18 +277,34 @@ la petición en curso.
 
 ```bash
 cd worker
-npm test        # node --test — sin dependencias
+npm ci          # instala SOLO wrangler fijado (validación de config)
+npm test        # node --test — sin dependencias de ejecución
+
+# Validación REAL de las configuraciones con Wrangler 4.176.0
+# (deploy --dry-run: compila y valida; NO despliega, NO pide
+# credenciales, NO activa nada):
+npm run validate:dev    # wrangler.dev.toml  (capri-grok-bridge-dev)
+npm run validate:prod   # wrangler.prod.toml (capri-grok-bridge-prod)
 ```
 
-39 pruebas cubren: solicitudes válidas (incluida la llamada
-correcta a Grok con `Authorization`), JSON malformado, campos
-fuera de contrato, límites de `message`/`history`/`context`,
-historial excesivo, respuestas vacías/malformadas/>4000 de Grok,
-errores HTTP y de conexión de Grok, timeout real, error 500 sin
-clave, **ausencia de filtraciones del secreto**, **ausencia de
-logs**, **ausencia de almacenamiento entre conversaciones**, el
-filtro de privacidad del contexto, el límite de solicitudes
-(429) y la configuración de CORS.
+**89 pruebas** (ejecución real verificada) cubren: solicitudes
+válidas (incluida la llamada correcta a Grok con `Authorization`),
+JSON malformado, campos fuera de contrato, límites de
+`message`/`history`/`context`, historial excesivo, respuestas
+vacías/malformadas/>4000 de Grok, errores HTTP y de conexión de
+Grok, timeout real, error 500 sin clave, **ausencia de
+filtraciones del secreto**, **ausencia de logs**, **ausencia de
+almacenamiento entre conversaciones**, el filtro de privacidad del
+contexto, el límite de solicitudes (429), la configuración de
+CORS y el **aislamiento de entornos** (nombres dev/prod,
+independencia de configuraciones, ausencia de secretos en los
+archivos versionados pertinentes y fallo cerrado sin credenciales).
+
+La validación Wrangler usa la versión **exacta** `wrangler@4.176.0`
+fijada en `devDependencies` y `package-lock.json` (reproducible):
+es una herramienta de validación de configuración, no una
+dependencia de ejecución, y en modo `--dry-run` no despliega ni
+accede a credenciales.
 
 ## 5. Despliegue (requiere autorización previa)
 

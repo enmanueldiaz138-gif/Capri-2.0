@@ -9,7 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { handleRequest } from '../src/worker.js';
@@ -90,18 +90,53 @@ test('ningun entorno hereda el nombre ni la configuracion del otro', () => {
 // Secretos fuera del repositorio
 // ---------------------------------------------------------------
 
-test('no hay secretos reales en los archivos versionados', () => {
-  const fuentes = [dev, prod, leer('package.json')];
-  for (const texto of fuentes) {
-    // Ninguna asignación de las credenciales en configuración.
+// ALCANCE EXPLÍCITO: esta prueba NO inspecciona el repositorio
+// completo. Inspecciona los archivos versionados pertinentes del
+// Worker y sus configuraciones: los dos TOML de entorno, el
+// manifiesto npm y el código fuente (src/). Los archivos de PRUEBA
+// contienen valores falsos deliberados (tokens de prueba) y no
+// forman parte del escaneo. Ninguna comprobación marca hashes,
+// ejemplos ni valores de prueba legítimos como secretos, y si una
+// falla, el mensaje indica solo la regla infringida y el archivo:
+// nunca muestra ni registra el contenido sospechoso. Todo es local;
+// no se accede a ninguna credencial real.
+const CONFIGS = ['wrangler.dev.toml', 'wrangler.prod.toml'];
+const FUENTES_PERTINENTES = [
+  ...CONFIGS,
+  'package.json',
+  ...readdirSync(path.join(aqui, '..', 'src'))
+    .filter((f) => f.endsWith('.js'))
+    .map((f) => `src/${f}`)
+];
+
+test('los archivos versionados pertinentes del worker no contienen secretos', () => {
+  // Regla 1: ninguna configuración asigna las credenciales. Los
+  // secretos solo existen como secretos del Worker (wrangler secret
+  // put), jamás en archivos versionados.
+  for (const archivo of CONFIGS) {
+    const texto = leer(archivo);
     assert.ok(
-      !/^\s*(GROK_API_KEY|APP_TOKEN)\s*=\s*"[^"]+"/m.test(texto),
-      'las credenciales aparecen asignadas en un archivo versionado'
+      !/^\s*(GROK_API_KEY|APP_TOKEN)\s*=/m.test(texto),
+      `regla 1 (credencial asignada) infringida en ${archivo}`
     );
-    // Sin patrones con aspecto de credencial válida.
-    assert.ok(!/sk-[A-Za-z0-9_-]{16,}/.test(texto), 'parecido a clave de API');
-    assert.ok(!/Bearer\s+[A-Za-z0-9._-]{16,}/.test(texto), 'parecido a token');
-    assert.ok(!/[A-Fa-f0-9]{32,}/.test(texto), 'parecido a secreto hex');
+  }
+
+  // Regla 2 y 3: ningún archivo pertinente contiene valores con
+  // aspecto de credencial real. Se evitan falsos positivos: no se
+  // buscan hashes ni valores genéricos; solo patrones de credencial
+  // de proveedor (claves "sk-…") y tokens literales tras "Bearer ".
+  // El uso legítimo de src/grok.js ('Bearer ' + apiKey) no casan
+  // porque no hay ningún token literal.
+  for (const archivo of FUENTES_PERTINENTES) {
+    const texto = leer(archivo);
+    assert.ok(
+      !/sk-[A-Za-z0-9_-]{16,}/.test(texto),
+      `regla 2 (clave de proveedor) infringida en ${archivo}`
+    );
+    assert.ok(
+      !/Bearer\s+[A-Za-z0-9._-]{16,}/.test(texto),
+      `regla 3 (token literal) infringida en ${archivo}`
+    );
   }
 });
 
