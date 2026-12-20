@@ -6,6 +6,15 @@ package com.capri.assistant.activity
  *
  * Administra las tareas y sus estados.
  * No ejecuta procesos automáticamente.
+ *
+ * Máquina de estados estricta:
+ * - PENDING  → RUNNING | COMPLETED | FAILED | CANCELLED
+ * - RUNNING  → PAUSED | COMPLETED | FAILED
+ * - PAUSED   → RUNNING | COMPLETED | FAILED | CANCELLED
+ * - COMPLETED / FAILED / CANCELLED → terminales.
+ *
+ * Las actualizaciones se hacen por identificador: los datos de
+ * una tarea nunca se sobrescriben con copias antiguas.
  */
 
 enum class CapriTaskStatus {
@@ -13,7 +22,8 @@ enum class CapriTaskStatus {
     RUNNING,
     PAUSED,
     COMPLETED,
-    FAILED
+    FAILED,
+    CANCELLED
 }
 
 data class CapriActivityTask(
@@ -31,6 +41,37 @@ object CapriActivity {
 
     private val tasks =
         mutableListOf<CapriActivityTask>()
+
+    /**
+     * Transiciones válidas del ciclo de vida de una tarea.
+     */
+    private fun isValidTransition(
+        from: CapriTaskStatus,
+        to: CapriTaskStatus
+    ): Boolean = when (from) {
+
+        CapriTaskStatus.PENDING ->
+            to == CapriTaskStatus.RUNNING ||
+                to == CapriTaskStatus.COMPLETED ||
+                to == CapriTaskStatus.FAILED ||
+                to == CapriTaskStatus.CANCELLED
+
+        CapriTaskStatus.RUNNING ->
+            to == CapriTaskStatus.PAUSED ||
+                to == CapriTaskStatus.COMPLETED ||
+                to == CapriTaskStatus.FAILED
+
+        CapriTaskStatus.PAUSED ->
+            to == CapriTaskStatus.RUNNING ||
+                to == CapriTaskStatus.COMPLETED ||
+                to == CapriTaskStatus.FAILED ||
+                to == CapriTaskStatus.CANCELLED
+
+        // Estados terminales: sin salidas.
+        CapriTaskStatus.COMPLETED,
+        CapriTaskStatus.FAILED,
+        CapriTaskStatus.CANCELLED -> false
+    }
 
     /**
      * Crea y registra una tarea.
@@ -57,7 +98,8 @@ object CapriActivity {
             val removable = tasks
                 .filter {
                     it.status == CapriTaskStatus.COMPLETED ||
-                    it.status == CapriTaskStatus.FAILED
+                        it.status == CapriTaskStatus.FAILED ||
+                        it.status == CapriTaskStatus.CANCELLED
                 }
                 .minByOrNull { it.createdAt }
 
@@ -82,24 +124,34 @@ object CapriActivity {
     }
 
     /**
-     * Actualiza una tarea existente.
-     * Conserva la compatibilidad con la API anterior.
+     * Actualiza únicamente el estado de una tarea,
+     * identificada por su id.
+     *
+     * Rechaza transiciones inválidas y nunca sobrescribe
+     * la descripción, la importancia ni otras propiedades
+     * con datos de copias antiguas.
      */
     @Synchronized
     fun updateStatus(
-        task: CapriActivityTask,
+        id: String,
         newStatus: CapriTaskStatus
-    ): CapriActivityTask {
+    ): CapriActivityTask? {
 
-        val updated = task.copy(status = newStatus)
+        if (id.isBlank()) return null
 
-        val index = tasks.indexOfFirst {
-            it.id == task.id
+        val index = tasks.indexOfFirst { it.id == id }
+
+        if (index == -1) return null
+
+        val current = tasks[index]
+
+        if (!isValidTransition(current.status, newStatus)) {
+            return null
         }
 
-        if (index != -1) {
-            tasks[index] = updated
-        }
+        val updated = current.copy(status = newStatus)
+
+        tasks[index] = updated
 
         return updated
     }
@@ -118,7 +170,7 @@ object CapriActivity {
             return null
         }
 
-        return updateStatus(task, CapriTaskStatus.RUNNING)
+        return updateStatus(id, CapriTaskStatus.RUNNING)
     }
 
     /**
@@ -135,35 +187,60 @@ object CapriActivity {
             return null
         }
 
-        return updateStatus(task, CapriTaskStatus.PAUSED)
+        return updateStatus(id, CapriTaskStatus.PAUSED)
     }
 
     @Synchronized
-    fun completeTask(id: String): CapriActivityTask? {
+    fun completeTask(id: String): CapriActivityTask? =
+        updateStatus(id, CapriTaskStatus.COMPLETED)
+
+    @Synchronized
+    fun failTask(id: String): CapriActivityTask? =
+        updateStatus(id, CapriTaskStatus.FAILED)
+
+    /**
+     * STOP: cancela una tarea que todavía no se ha
+     * ejecutado (PENDIENTE) o que está en pausa.
+     *
+     * Una tarea en ejecución no se cancela en caliente:
+     * debe pausarse primero.
+     */
+    @Synchronized
+    fun cancelTask(id: String): CapriActivityTask? {
 
         val task = getTask(id) ?: return null
 
-        if (task.status == CapriTaskStatus.COMPLETED ||
-            task.status == CapriTaskStatus.FAILED
+        if (task.status != CapriTaskStatus.PENDING &&
+            task.status != CapriTaskStatus.PAUSED
         ) {
             return null
         }
 
-        return updateStatus(task, CapriTaskStatus.COMPLETED)
+        return updateStatus(id, CapriTaskStatus.CANCELLED)
     }
 
+    /**
+     * STOP: cancela todas las acciones pendientes que
+     * todavía no se hayan ejecutado.
+     *
+     * Devuelve el número de tareas canceladas.
+     */
     @Synchronized
-    fun failTask(id: String): CapriActivityTask? {
+    fun stopPendingTasks(): Int {
 
-        val task = getTask(id) ?: return null
+        val pendingIds = tasks
+            .filter { it.status == CapriTaskStatus.PENDING }
+            .map { it.id }
 
-        if (task.status == CapriTaskStatus.COMPLETED ||
-            task.status == CapriTaskStatus.FAILED
-        ) {
-            return null
+        var cancelled = 0
+
+        for (id in pendingIds) {
+            if (updateStatus(id, CapriTaskStatus.CANCELLED) != null) {
+                cancelled++
+            }
         }
 
-        return updateStatus(task, CapriTaskStatus.FAILED)
+        return cancelled
     }
 
     @Synchronized
@@ -193,6 +270,12 @@ object CapriActivity {
     fun getPausedTasks(): List<CapriActivityTask> =
         tasks.filter {
             it.status == CapriTaskStatus.PAUSED
+        }
+
+    @Synchronized
+    fun getCancelledTasks(): List<CapriActivityTask> =
+        tasks.filter {
+            it.status == CapriTaskStatus.CANCELLED
         }
 
     /**
@@ -228,7 +311,8 @@ object CapriActivity {
     fun clearCompletedTasks() {
         tasks.removeAll {
             it.status == CapriTaskStatus.COMPLETED ||
-            it.status == CapriTaskStatus.FAILED
+                it.status == CapriTaskStatus.FAILED ||
+                it.status == CapriTaskStatus.CANCELLED
         }
     }
 

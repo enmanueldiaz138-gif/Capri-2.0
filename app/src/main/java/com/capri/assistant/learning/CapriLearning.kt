@@ -10,6 +10,12 @@ package com.capri.assistant.learning
  * y los aprendizajes propios de CAPRI.
  *
  * No implementa memoria permanente.
+ *
+ * Almacenamiento limitado:
+ * - Máximo [MAX_LEARNINGS] aprendizajes.
+ * - Máximo [MAX_EVIDENCE_PER_LEARNING] evidencias por aprendizaje.
+ * - Política de expulsión segura: nunca elimina aprendizajes
+ *   establecidos ni reactiva entradas rechazadas.
  */
 
 enum class LearningSubject {
@@ -33,6 +39,9 @@ data class CapriLearningEntry(
 )
 
 object CapriLearning {
+
+    private const val MAX_LEARNINGS = 50
+    private const val MAX_EVIDENCE_PER_LEARNING = 25
 
     private val entries =
         mutableListOf<CapriLearningEntry>()
@@ -71,6 +80,7 @@ object CapriLearning {
             it.id == id && it.subject == subject
         }
 
+        // Una entrada rechazada nunca se reactiva.
         if (existing?.status == LearningStatus.REJECTED) {
             return null
         }
@@ -88,6 +98,14 @@ object CapriLearning {
 
         if (existing == null) {
 
+            // Expulsión segura si el almacén está lleno.
+            if (entries.size >= MAX_LEARNINGS && !evictOne()) {
+                // Solo quedan aprendizajes establecidos:
+                // no se elimina ninguno; se rechaza el alta.
+                registeredEvidence.remove(evidenceId)
+                return null
+            }
+
             val entry = CapriLearningEntry(
                 id = id,
                 subject = subject,
@@ -98,6 +116,12 @@ object CapriLearning {
 
             entries.add(entry)
             return entry
+        }
+
+        // Un aprendizaje saturado no acepta más evidencias.
+        if (registeredEvidence.size > MAX_EVIDENCE_PER_LEARNING) {
+            registeredEvidence.remove(evidenceId)
+            return null
         }
 
         val updatedCount = existing.evidenceCount + 1
@@ -140,6 +164,34 @@ object CapriLearning {
         }
     }
 
+    /**
+     * Expulsión segura para dejar sitio a un aprendizaje nuevo.
+     *
+     * Orden: rechazados → hipótesis con menos evidencia →
+     * en desarrollo. Nunca elimina aprendizajes establecidos.
+     */
+
+    private fun evictOne(): Boolean {
+
+        val rejected = entries.firstOrNull {
+            it.status == LearningStatus.REJECTED
+        }
+
+        val target = rejected
+            ?: entries
+                .filter { it.status == LearningStatus.HYPOTHESIS }
+                .minByOrNull { it.evidenceCount }
+            ?: entries.firstOrNull {
+                it.status == LearningStatus.DEVELOPING
+            }
+            ?: return false
+
+        entries.remove(target)
+        evidenceIds.remove(target.id to target.subject)
+
+        return true
+    }
+
     // CONSULTAS
 
     @Synchronized
@@ -165,7 +217,7 @@ object CapriLearning {
     ): List<CapriLearningEntry> =
         entries.filter {
             it.subject == subject &&
-            it.status == status
+                it.status == status
         }
 
     @Synchronized
@@ -176,6 +228,10 @@ object CapriLearning {
 
         return evidenceIds[id to subject]?.size ?: 0
     }
+
+    @Synchronized
+    fun getMaximumLearnings(): Int =
+        MAX_LEARNINGS
 
     // CORRECCIÓN
 

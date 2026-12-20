@@ -1,0 +1,55 @@
+# CAPRI 2.0 ↔ GROK BRIDGE — configuración de Cloudflare Workers.
+#
+# SEGURIDAD: en este archivo NO hay secretos. Los secretos se
+# definen SOLO como secretos del Worker:
+#
+#     npx wrangler secret put GROK_API_KEY   # clave de la API de Grok
+#     npx wrangler secret put APP_TOKEN      # token de acceso de la app
+#
+# Prohibido: poner claves o tokens en este archivo, en el
+# repositorio, en el APK, en BuildConfig o en GitHub Actions.
+# (APP_TOKEN viajará en la app en una etapa posterior: es un
+# obstáculo contra el uso abusivo de la URL, NO autenticación
+# fuerte — ver README §Protección del endpoint.)
+
+name = "capri-grok-bridge"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+# Sin observabilidad: no se registran cuerpos de solicitud,
+# respuestas ni secretos en logs de Cloudflare.
+[observability]
+enabled = false
+
+# Variables NO sensibles (ajustables por el operador).
+# Los secretos NUNCA van aquí.
+[vars]
+# Endpoint de Grok (Chat Completions: sin continuidad de
+# conversación almacenada; la retención de tráfico por defecto de
+# xAI es de 30 días salvo ZDR — ver README §Retención de datos).
+GROK_API_URL = "https://api.x.ai/v1/chat/completions"
+
+# Modelo recomendado por x.ai (documentación, nov 2026).
+GROK_MODEL = "grok-4.7"
+
+# Timeout de la llamada a Grok (milisegundos).
+GROK_TIMEOUT_MS = "30000"
+
+# Máximo de tokens de la respuesta del modelo.
+GROK_MAX_TOKENS = "2048"
+
+# Presupuesto diario de llamadas al motor POR AISLANTE del Worker
+# (acota el coste del abuso; no es cuota global — ver README).
+DAILY_REQUEST_BUDGET = "500"
+
+# CORS: lista exacta de orígenes web autorizados, separada por
+# comas. VACÍO = sin cabeceras CORS (consumo previsto: app
+# Android nativa). No se permite '*'. No inventar dominios.
+ALLOWED_ORIGINS = ""
+
+# PRIVACIDAD (auditoría M-3, pendiente de resolver):
+# "false" = las secciones con información personal del usuario
+# (intereses, experiencias, aprendizajes) NO se envían a Grok.
+# No activar "true" antes de resolver el consentimiento de cada
+# dato con el usuario.
+ALLOW_PERSONAL_CONTEXT = "false"

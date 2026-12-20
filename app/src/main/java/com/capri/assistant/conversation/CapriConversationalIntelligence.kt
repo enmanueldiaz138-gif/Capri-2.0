@@ -34,7 +34,7 @@ object CapriConversationalIntelligence {
         observation: ConversationObservation
     ): Boolean {
 
-        if (observation.subject != "USER") return false
+        if (observation.subject != LearningSubject.USER) return false
 
         if (observation.signal == ConversationSignal.NONE) {
             return false

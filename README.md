@@ -1,2 +1,235 @@
-# Capri-2.0
-Asistente personal  CAPRI 2.0
+# CAPRI 2.0
+
+Asistente personal **CAPRI 2.0** — una aplicación Android con identidad, personalidad y arquitectura modular propias.
+
+CAPRI es una inteligencia artificial conversacional con una personalidad definida (joven, juguetona, curiosa y honesta), un sistema de aprendizaje con consentimiento explícito y una interfaz cyberpunk en Jetpack Compose.
+
+> **Estado actual:** motor local completo (conversación, análisis de mensajes, aprendizaje con consentimiento y gestión de tareas) **y arquitectura de comunicación con motor externo implementada y cubierta por pruebas automatizadas** (`UI → CapriChatViewModel → CapriCore → ConsentGatedClient → CapriHttpClient → Cloudflare Worker → Grok`), con los contratos Android/Worker unificados. **Sin memoria permanente entre reinicios** (perteneciente a una etapa posterior). **La conexión real con Grok no está configurada ni validada en producción**: el Cloudflare Worker no está desplegado y no hay secretos reales configurados; las pruebas automatizadas son locales y no demuestran funcionamiento en producción.
+
+---
+
+## Requisitos de compilación
+
+| Componente | Versión |
+|---|---|
+| JDK | 17 |
+| Android Gradle Plugin | 8.5.2 |
+| Gradle | 8.7 (incluido mediante el Wrapper) |
+| Kotlin | 1.9.24 |
+| Jetpack Compose | BOM 2024.06.00 |
+| compileSdk / targetSdk | 34 |
+| minSdk | 31 (Android 12) |
+
+No es necesario instalar Gradle: el repositorio incluye el **Gradle Wrapper** (`./gradlew`).
+
+---
+
+## Cómo compilar
+
+```bash
+# Compilar el APK de depuración
+./gradlew assembleDebug
+
+# El APK queda en:
+# app/build/outputs/apk/debug/app-debug.apk
+
+# Ejecutar las pruebas unitarias
+./gradlew testDebugUnitTest
+
+# Análisis estático (lint)
+./gradlew lintDebug
+
+# Limpiar compilaciones
+./gradlew clean
+```
+
+### Obtener el APK desde GitHub Actions
+
+Cada `push` a `main`, cada pull request y cada ejecución manual del workflow **Build debug APK** compila el proyecto, ejecuta las pruebas y el lint, y publica el APK como artefacto:
+
+1. Ve a la pestaña **Actions** del repositorio.
+2. Selecciona la ejecución **Build debug APK** más reciente.
+3. Descarga el artefacto **capri-debug-apk** (disponible 14 días).
+
+---
+
+## Arquitectura de módulos
+
+CAPRI está organizado en módulos coordinados por un núcleo central. Cada módulo tiene una responsabilidad acotada y documentada en su código.
+
+```
+com.capri.assistant
+├── core/            CapriCore — núcleo coordinador de todos los módulos
+│                    CapriIdentity — identidad protegida y principios
+├── values/          CapriValues — principios, permisos y validación de acciones
+├── personality/     CapriPersonality — rasgos estables y estilo de comunicación
+├── reasoning/       CapriReasoning — análisis de intención (primera capa)
+├── conversation/    CapriConversationAnalysis — señales conversacionales
+│                    CapriConversationalIntelligence — aprendizaje controlado
+├── context/         CapriContextManager — contexto temporal de sesión
+├── interests/       CapriInterests — intereses propios de CAPRI
+├── learning/        CapriLearning — aprendizajes y sus evidencias
+├── experience/      CapriExperience — experiencias temporales
+├── initiative/      CapriInitiative — propuestas (nunca se autoejecutan)
+├── activity/        CapriActivity — tareas y máquina de estados
+├── expression/      CapriExpression — estados visuales (@DrawableRes)
+├── ai/              CapriAiClient — contrato del motor de inteligencia
+│                    CapriAiJson — códec del contrato unificado
+│                    CapriHttpClient — cliente HTTP del Cloudflare Worker
+│                    ConsentGatedClient / CapriExternalConsent —
+│                    consentimiento externo explícito y revocable
+│                    ConsentTransmissionCoordinator — sincronización
+│                    revocación ↔ transmisión (monitor único)
+├── CapriChatViewModel — conversación, generaciones y STOP
+└── MainActivity     Interfaz cyberpunk en Jetpack Compose
+
+CapriPersonality (raíz) — motor local de respuestas con la voz de Capri
+worker/            Cloudflare Worker (puente hacia la API de Grok):
+                   validación, límites y privacidad; solo texto
+```
+
+### Principios arquitectónicos
+
+- **El núcleo coordina, no ejecuta.** Las tareas de fondo las administra `CapriActivity`; ningún módulo lanza procesos automáticamente.
+- **Razonamiento y ejecución separados.** Toda acción local pasa por `CapriValues.canPerformAction()` / `CapriCore.authorizeAction()`. Una respuesta del modelo nunca autoriza por sí sola una acción.
+- **Capacidad STOP.** Las acciones pendientes pueden cancelarse (`stopPendingActions`); las tareas en ejecución se pausan, no se cancelan en caliente.
+- **Almacenamiento temporal y limitado.** Todos los módulos tienen tope de memoria y política de expulsión segura. No hay memoria permanente entre sesiones todavía.
+
+---
+
+## Motor externo: Grok vía Cloudflare Worker
+
+La app puede complementar su motor local con texto generado por un
+modelo externo (Grok, de xAI) a través de un Cloudflare Worker
+intermedio. La arquitectura de comunicación es:
+
+```
+UI → CapriChatViewModel → CapriCore → ConsentGatedClient
+   → CapriHttpClient → Cloudflare Worker (worker/) → Grok (API de xAI)
+```
+
+- **Grok solo genera texto.** La personalidad, identidad, emociones,
+  expresiones, permisos y acciones viven en la app y en CapriCore:
+  el modelo externo no los controla ni autoriza acciones locales.
+- **Contrato unificado Android ↔ Worker** (verificado por pruebas de
+  integración): petición `{message, history:[{author, text}], context}`
+  y respuesta `{"reply", "model", "origin"}`. Solo un texto real de
+  Grok se etiqueta `origin: "grok"`; cualquier fallback se rechaza
+  como éxito externo y la app muestra su propio fallback local con
+  etiqueta LOCAL.
+- **Lo que se transmite:** el mensaje actual, el diálogo reciente de
+  la sesión (historial volátil limitado) y un contexto operativo
+  (identidad, principios, rasgos, estilo, intención, límites). Los
+  datos personales (intereses, experiencias, aprendizajes) **nunca**
+  se envían.
+
+### Consentimiento externo explícito y revocable
+
+- Antes de autorizar el motor externo se muestra un **aviso previo
+  completo** (`EXTERNAL_CONSENT_NOTICE`), que incluye qué datos se
+  transmiten y la política de retención del proveedor (xAI conserva
+  las solicitudes hasta 30 días por defecto salvo Zero Data
+  Retention).
+- El consentimiento es **explícito, revocable en cualquier momento y
+  volátil de sesión**: no persiste entre reinicios de la app.
+- **Revocar impide nuevas transmisiones y cancela las solicitudes en
+  vuelo**; una revocación invalida también las solicitudes anteriores
+  (nunca se rehabilitan con una concesión posterior).
+- El consentimiento del **aprendizaje local** es independiente y
+  nunca habilita el envío al motor externo, ni viceversa.
+
+### Estado de esta integración
+
+- El Worker **no está desplegado en producción** y **no hay secretos
+  reales configurados** (ni `GROK_API_KEY` ni `APP_TOKEN`).
+- **No existe comunicación real con Grok validada**: las pruebas de
+  integración usan el manejador real del Worker y el cliente HTTP
+  real de la app, con la frontera de xAI simulada. Una prueba
+  simulada **no demuestra funcionamiento en producción**.
+- El `APP_TOKEN` embebido en el APK no es autenticación fuerte (puede
+  extraerse del paquete): sirve solo para cortar abuso casual. Las
+  mitigaciones propuestas (credenciales por instalación, Play
+  Integrity) están documentadas, no implementadas.
+
+---
+
+## Sistema de privacidad y consentimiento
+
+Este es el eje del proyecto. Reglas verificadas por pruebas automáticas:
+
+1. **Analizar nunca es consentir.** El análisis de mensajes (`CapriReasoning`, `CapriConversationAnalysis`) produce hipótesis, no aprendizajes.
+2. **Confirmación explícita.** Registrar un aprendizaje requiere `userConfirmed = true` desde el flujo de autorización de la interfaz (`CapriCore.registerLearningObservation`, `CapriConversationalIntelligence.registerConfirmedObservation`).
+3. **Datos privados = autorización.** Las observaciones con datos privados requieren autorización adicional (`containsPrivateData` + `authorized`).
+4. **Hipótesis ≠ hechos.** El nivel de evidencia (`HYPOTHESIS → DEVELOPING → ESTABLISHED`) se muestra siempre; una hipótesis jamás se etiqueta como confirmada en el contexto del modelo.
+5. **Rechazo respetado.** Una observación rechazada por el usuario (`reject`) no se reactiva jamás.
+6. **Experiencias.** Nacen sin confirmar; la confirmación es una acción explícita (`confirmExperience(id)`).
+7. **Separación de identidades.** Los aprendizajes del usuario (`LearningSubject.USER`) y los de CAPRI (`LearningSubject.CAPRI`) se almacenan por separado.
+8. **Filtros de atribución.** No se atribuyen al usuario frases citadas, preferencias de terceros, escenarios hipotéticos ni preguntas.
+9. **Consentimiento externo independiente.** Confirmar un aprendizaje local no habilita el envío de datos al motor externo; ese envío exige su propio consentimiento explícito, informado y revocable (ver *Motor externo*), y los intereses, experiencias y aprendizajes nunca se transmiten.
+
+---
+
+## Sistema de aprendizaje
+
+- Las evidencias se deduplican por identificador; un mismo hecho repetido no infla el nivel de respaldo.
+- Niveles: 1–2 evidencias = `HYPOTHESIS`, 3–4 = `DEVELOPING`, ≥5 = `ESTABLISHED` (que no significa verdad absoluta).
+- Las correcciones reinician el nivel de respaldo y se registra la observación corregida.
+- Límites: 50 aprendizajes, 25 evidencias por aprendizaje, con expulsión segura (nunca se eliminan aprendizajes establecidos).
+
+---
+
+## Ejecución de pruebas
+
+```bash
+# Pruebas Android (JVM)
+./gradlew testDebugUnitTest
+
+# Pruebas del Cloudflare Worker (Node 20+; node:test, sin dependencias)
+cd worker && npm test
+```
+
+- **Android (274 pruebas):** consentimiento y privacidad, concurrencia
+  y cancelación (carreras de revocación, STOP, sustitución de turnos),
+  cliente HTTP (contrato, límites, errores, honestidad de origen),
+  contratos del motor de inteligencia, y los módulos funcionales
+  (`CapriValues`, `CapriLearning`, `CapriReasoning`,
+  `CapriConversationAnalysis`, `CapriActivity`, núcleo…). Los informes
+  quedan en `app/build/reports/tests/`.
+- **Worker (67 pruebas):** validación de solicitudes, límites,
+  seguridad del token, privacidad del contexto, errores y contrato de
+  respuesta.
+- **Integración app ↔ Worker (`WorkerIntegrationTest`):** usa el
+  **manejador real del Worker** servido por HTTP frente al **cliente
+  HTTP real de la app**, con la frontera de la API de xAI simulada.
+  Detecta incompatibilidades reales de contrato entre ambos lados.
+- **CI:** cada pull request ejecuta las pruebas Android (Gradle), las
+  pruebas del Worker (`node --test`), el lint y la compilación del
+  APK (workflows *Build debug APK* y *Worker tests*, ambos con
+  permisos mínimos de solo lectura).
+
+Las pruebas se ejecutan en JVM/CI, **no en un dispositivo Android
+real**; y las pruebas con componentes simulados (incluida la frontera
+xAI) **no demuestran funcionamiento en producción**.
+
+---
+
+## Limitaciones conocidas (estado real)
+
+- **Sin memoria permanente entre reinicios**: el estado es volátil de
+  sesión, incluido el consentimiento del motor externo. La memoria
+  permanente está expresamente pospuesta a una etapa posterior.
+- **Sin validación en producción**: el Worker no está desplegado, no
+  hay secretos reales y la conexión real con Grok no está configurada
+  ni probada. Todo lo verificado hoy es local/CI.
+- **Pruebas sin dispositivo**: las pruebas Android corren en JVM
+  (locales y CI); no se han ejecutado en un dispositivo ni emulador
+  Android real. Una prueba simulada no demuestra comportamiento en
+  producción.
+- **`APP_TOKEN` en el APK**: no es autenticación fuerte (ver *Motor
+  externo*).
+
+---
+
+## Recursos gráficos
+
+Las expresiones de CAPRI (`capri_normal`, `capri_feliz`, `capri_seria`, `capri_curiosa`, `capri_sorprendida`, `capri_enojada`) son imágenes WebP en `app/src/main/res/drawable-nodpi/`, referenciadas mediante identificadores tipados (`@DrawableRes`).

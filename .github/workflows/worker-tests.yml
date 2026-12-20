@@ -1,0 +1,38 @@
+# Pruebas del Cloudflare Worker (capri-grok-bridge).
+# SOLO pruebas: este workflow NO despliega nada en Cloudflare y
+# NO contiene secretos.
+name: Worker tests
+
+# Permisos mínimos: solo lectura del repositorio. Ningún paso
+# escribe en GitHub ni necesita el token de escritura.
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  # Cada PR ejecuta las pruebas del Worker (requisito de cierre de
+  # la Etapa 5): un fallo en cualquiera de ellas tumba el CI.
+  pull_request:
+  push:
+    paths:
+      - 'worker/**'
+      - '.github/workflows/worker-tests.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Sin dependencias que instalar: las pruebas usan node:test.
+      - name: Ejecutar pruebas del Worker
+        run: npm test

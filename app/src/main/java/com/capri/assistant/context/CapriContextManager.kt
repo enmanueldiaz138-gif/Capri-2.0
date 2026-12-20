@@ -77,14 +77,18 @@ object CapriContextManager {
         entries.filter { it.type == type }
 
     /**
-     * Devuelve las entradas más recientes
-     * en orden cronológico.
+     * Devuelve las entradas más recientes,
+     * de la más reciente a la más antigua.
+     *
+     * Contrato común con CapriExperience.getRecent().
      */
     @Synchronized
     fun getRecent(
         limit: Int = 10
     ): List<CapriContextEntry> =
-        entries.takeLast(limit.coerceAtLeast(0))
+        entries
+            .takeLast(limit.coerceAtLeast(0))
+            .asReversed()
 
     /**
      * Consulta entradas consideradas importantes.
