@@ -112,7 +112,16 @@ data class CapriTurn(
      * Origen real del texto de la respuesta.
      * Un fallback local jamás se etiqueta como AI_ENGINE.
      */
-    val origin: CapriReplyOrigin = CapriReplyOrigin.LOCAL_ENGINE
+    val origin: CapriReplyOrigin = CapriReplyOrigin.LOCAL_ENGINE,
+    /**
+     * REGISTRO PENDIENTE de la respuesta (Etapa 6.4, A″). Cuando la
+     * generación corre con guardia de commit, la respuesta NO se
+     * registra en el contexto hasta que el turno se PUBLICA
+     * ([CapriCore.commitReplyContext] lo consume). Un turno descartado
+     * jamás confirma: su respuesta nunca entra en el contexto-
+     * historial. Solo el núcleo lo asigna.
+     */
+    var pendingReplyContext: CapriContextEntry? = null
 )
 
 /**
@@ -353,34 +362,39 @@ class CapriCore(
 
         val replyText = aiText ?: reply.text
 
-        // H5 (D2): el registro de la respuesta en el contexto temporal
-        // se protege frente a la invalidación del turno. La validación
-        // de vigencia y el registro se ejecutan en la MISMA sección
-        // crítica en la que supersedePending() invalida el turno (el
-        // monitor de la guardia): o la invalidación gana —y la
-        // respuesta jamás se registra—, o el registro gana —y queda
-        // ordenado antes de la invalidación—. Solo estado en memoria
-        // dentro de la sección: sin I/O ni llamadas de red.
+        // H5 (A″): el registro de la respuesta en el contexto temporal
+        // es TRANSACCIONAL con su publicación. Sin guardia (usos
+        // directos del núcleo) el registro es inmediato, como siempre.
+        // Con guardia, la respuesta queda PENDIENTE: no se registra
+        // aquí; [commitReplyContext] la incorpora al contexto SOLO si
+        // el turno se publica, dentro de la misma sección crítica en la
+        // que supersedePending() invalida el turno. Así una respuesta
+        // descartada por STOP u obsolescencia jamás contamina el
+        // contexto-historial. Solo estado en memoria: sin I/O.
         testHookBeforeReplyCommit?.invoke()
-        val registrarRespuesta: () -> Unit = {
-            registerContext(
-                id = UUID.randomUUID().toString(),
-                content = replyText,
-                type = ContextType.CAPRI_RESPONSE,
-                importance = 4
-            )
-        }
+        val entradaPendiente = CapriContextEntry(
+            id = UUID.randomUUID().toString(),
+            content = replyText,
+            type = ContextType.CAPRI_RESPONSE,
+            importance = 4
+        )
         val guardia = commitGuard
-        if (guardia == null) {
-            registrarRespuesta()
+        val pendiente: CapriContextEntry? = if (guardia == null) {
+            registerContext(
+                id = entradaPendiente.id,
+                content = entradaPendiente.content,
+                type = entradaPendiente.type,
+                importance = entradaPendiente.importance
+            )
+            null
         } else {
             synchronized(guardia.lock) {
                 if (!guardia.isTurnCurrent()) {
                     throw CancellationException("Turno obsoleto: respuesta no registrada")
                 }
                 testHookDuringReplyCommit?.invoke()
-                registrarRespuesta()
             }
+            entradaPendiente
         }
 
         return CapriTurn(
@@ -395,7 +409,8 @@ class CapriCore(
                 CapriReplyOrigin.AI_ENGINE
             } else {
                 CapriReplyOrigin.LOCAL_ENGINE
-            }
+            },
+            pendingReplyContext = pendiente
         )
     }
 
@@ -590,6 +605,24 @@ class CapriCore(
             type,
             importance
         )
+
+    /**
+     * CONFIRMA el registro pendiente de una respuesta (Etapa 6.4, A″):
+     * la incorpora al contexto temporal. SOLO la publicación del turno
+     * debe llamarlo, dentro de la misma sección crítica que decide
+     * publicar. Un turno descartado nunca confirma: su respuesta jamás
+     * entra en el contexto-historial. Operación en memoria: sin I/O.
+     */
+    fun commitReplyContext(turn: CapriTurn) {
+        val pendiente = turn.pendingReplyContext ?: return
+        turn.pendingReplyContext = null
+        registerContext(
+            id = pendiente.id,
+            content = pendiente.content,
+            type = pendiente.type,
+            importance = pendiente.importance
+        )
+    }
 
     fun getContext(): List<CapriContextEntry> =
         CapriContextManager.getAll()

@@ -78,6 +78,11 @@ data class ChatMessage(
  * - STOP y la limpieza de sesión cancelan la solicitud en vuelo y
  *   su resultado se descarta (la cancelación se propaga hasta el
  *   cliente y no se convierte en fallback).
+ * - INVARIANTE (Etapa 6.4, A″): una respuesta forma parte del
+ *   contexto-historial SI Y SOLO SI ha sido publicada. El registro
+ *   en el contexto y la publicación son una sola operación atómica
+ *   respecto de la invalidación del turno: una respuesta descartada
+ *   jamás contamina el historial de solicitudes posteriores.
  * - Nunca se registran en logs mensajes, historial, contexto ni
  *   respuestas.
  */
@@ -217,6 +222,22 @@ class CapriChatViewModel(
      */
     internal var testHookAfterGenerate: (() -> Unit)? = null
 
+    /**
+     * Costura de PRUEBA (solo tests): DENTRO de la sección crítica de
+     * publicación (monitor del turno retenido, generación ya
+     * validada). Reproduce el orden "la publicación gana". Nunca se
+     * asigna en producción.
+     */
+    internal var testHookDuringPublish: (() -> Unit)? = null
+
+    /**
+     * Costura de PRUEBA (solo tests): en [stopActions], justo DESPUÉS
+     * de evaluar si hay una solicitud en vuelo y ANTES de invalidar el
+     * turno. Fija de forma determinista el instante de esa
+     * comprobación. Nunca se asigna en producción.
+     */
+    internal var testHookAfterInFlightCheck: (() -> Unit)? = null
+
     private val lock = Any()
     private var pendingReply: FutureTask<*>? = null
 
@@ -323,22 +344,37 @@ class CapriChatViewModel(
      */
     private fun publishTurn(turn: CapriTurn, myGeneration: Long) {
         runOnMain {
-            if (myGeneration != generation.get()) return@runOnMain
+            synchronized(turnMonitor) {
+                if (myGeneration != generation.get()) {
+                    // Turno obsoleto: el registro pendiente se
+                    // DESCARTA sin incorporarse jamás al contexto (A″).
+                    turn.pendingReplyContext = null
+                    return@runOnMain
+                }
 
-            isWaiting.value = false
+                // A″: la comprobación de generación, la confirmación
+                // del registro y la publicación (estado de la interfaz)
+                // ocurren en UNA sola sección crítica sobre el monitor
+                // compartido con la invalidación del turno: no existe
+                // ventana entre lo registrado y lo publicado. Sin I/O.
+                testHookDuringPublish?.invoke()
+                core.commitReplyContext(turn)
 
-            messages.add(
-                ChatMessage(
-                    author = ChatAuthor.CAPRI,
-                    text = turn.replyText,
-                    mood = turn.mood,
-                    expression = turn.expression,
-                    origin = turn.origin
+                isWaiting.value = false
+
+                messages.add(
+                    ChatMessage(
+                        author = ChatAuthor.CAPRI,
+                        text = turn.replyText,
+                        mood = turn.mood,
+                        expression = turn.expression,
+                        origin = turn.origin
+                    )
                 )
-            )
 
-            expression.value = turn.expression
-            status.value = composeStatus(turn)
+                expression.value = turn.expression
+                status.value = composeStatus(turn)
+            }
         }
     }
 
@@ -465,6 +501,7 @@ class CapriChatViewModel(
         val inFlight = synchronized(lock) {
             pendingReply?.takeIf { !it.isDone } != null
         }
+        testHookAfterInFlightCheck?.invoke()
         supersedePending()
 
         val stopped = core.stopPendingActions()

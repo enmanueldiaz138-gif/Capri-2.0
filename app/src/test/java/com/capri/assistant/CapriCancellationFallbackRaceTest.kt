@@ -5,14 +5,16 @@
  * solicitudes y el mecanismo de fallback de CAPRI, SIN esperas
  * temporales arbitrarias (latches, joins y ejecución síncrona).
  *
- * Candidatos investigados en la Fase 1:
+ * Candidatos investigados en la Fase 1 y corregidos (A″):
  *
- *  - D2 (huella huérfana): un turno cancelado cuyo cliente DEVUELVE
- *    un resultado (IA válida o error recuperable → fallback local)
- *    registra su respuesta en el contexto de sesión ANTES de que la
- *    ViewModel la descarte por generación obsoleta. El texto nunca
- *    publicado queda como turno de Capri y viaja en el `history` de
- *    la siguiente petición al motor externo.
+ *  - D2 (huella huérfana): un turno cancelado u obsoleto cuyo
+ *    cliente DEVUELVE un resultado (IA válida o error recuperable →
+ *    fallback local) registraba su respuesta en el contexto de sesión
+ *    sin llegar a publicarse. El texto nunca publicado quedaba como
+ *    turno de Capri y viajaba en el `history` de la siguiente
+ *    petición al motor externo. CORREGIDO con registro transaccional
+ *    (A″): una respuesta entra en el contexto-historial si y solo si
+ *    ha sido publicada.
  *  - D1 (endurecimiento de contrato): un cliente que lance una
  *    interrupción genérica (`InterruptedException`) en lugar de
  *    `CancellationException` es absorbido por `CapriCore` y cae al
@@ -20,12 +22,18 @@
  *    (siempre mapea a CancellationException). Se DOCUMENTA el
  *    comportamiento actual; corrección pendiente de decisión.
  *
- * Resultados esperados contra el código actual (informe Fase 1):
- *  - T1 y T4: PASAN (la cancelación como CancellationException se
- *    propaga y no produce fallback).
- *  - T2 y T3: FALLAN (demuestran D2, variante IA y variante
- *    fallback).
- *  - T5: PASA (documenta D1 sin modificarlo).
+ * Resultados esperados tras la corrección A″ (todas en verde):
+ *  - T1 y T4: la cancelación como CancellationException se propaga y
+ *    no produce fallback.
+ *  - T2 y T3: un resultado tardío tras cancelación no se publica ni
+ *    contamina el historial siguiente (corregido).
+ *  - T5: DOCUMENTA D1 (interrupción genérica → fallback) sin
+ *    modificarlo.
+ *  - T7a: si STOP gana antes del commit, no hay registro.
+ *  - T7b: si la publicación gana, registro y publicación se completan
+ *    antes de la invalidación (semántica transaccional A″).
+ *  - T7c: si STOP gana entre commit y publicación, el registro
+ *    pendiente se descarta y el historial queda limpio.
  */
 
 package com.capri.assistant
@@ -304,60 +312,136 @@ class CapriCancellationFallbackRaceTest {
     }
 
     @Test
-    fun siElRegistroGanaQuedaOrdenadoAntesDeLaInvalidacion() {
-        val fake = ClienteFijo(AiResult.Success("respuesta comprometida"))
+    fun siLaPublicacionGanaRegistroYPublicacionSeCompletanAntesDeStop() {
+        val fake = ClienteFijo(
+            AiResult.Success("respuesta comprometida"),
+            AiResult.Success("respuesta nueva")
+        )
         val hilos = mutableListOf<Thread>()
         val viewModel = vmAutorizado(fake, ejecutorCapturando(hilos))
 
-        // Pausa DENTRO de la sección crítica del commit (monitor del
-        // turno retenido, vigencia ya validada): la invalidación
-        // queda encolada detrás del monitor.
-        val enCommit = CountDownLatch(1)
-        val liberarCommit = CountDownLatch(1)
-        viewModel.core.testHookDuringReplyCommit = {
-            enCommit.countDown()
-            esperar(liberarCommit)
-        }
-        // Pausa entre el commit y la publicación, para que la
-        // invalidación se complete antes de intentar publicar.
-        val antesDePublicar = CountDownLatch(1)
-        val liberarPublicar = CountDownLatch(1)
-        viewModel.testHookAfterGenerate = {
-            antesDePublicar.countDown()
-            esperar(liberarPublicar)
+        // Pausa DENTRO de la sección crítica de PUBLICACIÓN (monitor
+        // del turno retenido, generación ya validada): la invalidación
+        // de STOP queda encolada detrás del monitor.
+        val enPublicacion = CountDownLatch(1)
+        val liberar = CountDownLatch(1)
+        viewModel.testHookDuringPublish = {
+            enPublicacion.countDown()
+            esperar(liberar)
         }
 
         viewModel.sendMessage("primero")
-        assertTrue(enCommit.await(3, TimeUnit.SECONDS))
+        assertTrue(enPublicacion.await(3, TimeUnit.SECONDS))
 
-        // La invalidación llega CON el registro en curso: se encola
-        // detrás del monitor del turno y no puede ganar.
+        // STOP arranca: la comprobación de "solicitud en vuelo" queda
+        // fija (la tarea está publicando) y su invalidación se encola
+        // detrás del monitor de la publicación.
+        val enInFlight = CountDownLatch(1)
+        val liberarStop = CountDownLatch(1)
+        viewModel.testHookAfterInFlightCheck = {
+            enInFlight.countDown()
+            esperar(liberarStop)
+        }
         val stop = Thread({ viewModel.stopActions() }, "capri-stop").apply {
             isDaemon = true
             start()
         }
-        liberarCommit.countDown()
+        assertTrue(enInFlight.await(3, TimeUnit.SECONDS))
 
-        // El commit terminó; la invalidación se completa antes de
-        // liberar la publicación.
-        assertTrue(antesDePublicar.await(3, TimeUnit.SECONDS))
+        // La publicación termina PRIMERO (registro + estado en la
+        // misma sección); después se libera STOP y su invalidación
+        // queda ordenada después de lo publicado.
+        liberar.countDown()
+        unir(hilos)
+        liberarStop.countDown()
         stop.join(5_000)
         assertFalse("STOP sin terminar", stop.isAlive)
-        liberarPublicar.countDown()
+
+        // La publicación GANÓ: el registro en el contexto y la
+        // publicación se completaron (en la misma sección) antes de la
+        // invalidación de STOP. La respuesta forma parte de la
+        // conversación.
+        assertTrue(
+            viewModel.core.getContext().any { it.content == "respuesta comprometida" }
+        )
+        assertTrue(viewModel.messages.any { it.text == "respuesta comprometida" })
+        assertTrue(viewModel.status.value.contains("cancelada"))
+
+        // El historial siguiente incluye la respuesta PUBLICADA, y
+        // solo contiene respuestas efectivamente publicadas.
+        viewModel.testHookDuringPublish = null
+        viewModel.testHookAfterInFlightCheck = null
+        viewModel.sendMessage("segundo")
         unir(hilos)
 
-        // El registro quedó ordenado ANTES de la invalidación: la
-        // respuesta comprometida está en el contexto de sesión…
-        assertTrue(
-            viewModel.core.getContext().any {
-                it.content == "respuesta comprometida"
-            }
+        assertEquals("respuesta nueva", viewModel.messages.last().text)
+        assertEquals("una petición por turno", 2, fake.requests.size)
+
+        val historial = fake.requests[1].history
+        assertEquals(
+            listOf("primero", "respuesta comprometida"),
+            historial.map { it.text }
         )
-        // …pero el turno cancelado JAMÁS se publica: STOP no se
-        // debilita y ningún resultado antiguo aparece en el chat.
+        val publicados = viewModel.messages
+            .filter { it.author == ChatAuthor.CAPRI }
+            .map { it.text }
+        val enHistorial = historial.filter { it.author == AiTurnAuthor.CAPRI }
+        assertTrue(
+            "el historial solo puede contener respuestas publicadas: $historial",
+            enHistorial.all { it.text in publicados }
+        )
+    }
+
+    /**
+     * A″ — el commit gana pero STOP llega ANTES de la publicación: el
+     * registro pendiente se DESCARTA y jamás entra en el contexto ni
+     * en el historial siguiente (era el huérfano que reproducía la
+     * revisión de T7b).
+     */
+    @Test
+    fun siStopGanaAntesDePublicarElRegistroPendienteSeDescarta() {
+        val fake = ClienteFijo(
+            AiResult.Success("respuesta comprometida"),
+            AiResult.Success("respuesta nueva")
+        )
+        val hilos = mutableListOf<Thread>()
+        val viewModel = vmAutorizado(fake, ejecutorCapturando(hilos))
+
+        // Pausa ENTRE el commit (turno aún vigente: registro pendiente
+        // creado) y la publicación.
+        val antesDePublicar = CountDownLatch(1)
+        val liberar = CountDownLatch(1)
+        viewModel.testHookAfterGenerate = {
+            antesDePublicar.countDown()
+            esperar(liberar)
+        }
+
+        viewModel.sendMessage("primero")
+        assertTrue(antesDePublicar.await(3, TimeUnit.SECONDS))
+
+        // STOP se completa ANTES de intentar publicar: la invalidación
+        // gana y el registro pendiente se descarta.
+        viewModel.stopActions()
+        liberar.countDown()
+        unir(hilos)
+
+        assertTrue(
+            viewModel.core.getContext().none { it.content == "respuesta comprometida" }
+        )
         assertEquals(2, viewModel.messages.size)
         assertTrue(viewModel.messages.none { it.text == "respuesta comprometida" })
-        assertTrue(viewModel.status.value.contains("cancelada"))
+
+        // Y el historial de la petición siguiente no contiene huérfanos.
+        viewModel.testHookAfterGenerate = null
+        viewModel.sendMessage("segundo")
+        unir(hilos)
+
+        assertEquals("respuesta nueva", viewModel.messages.last().text)
+        assertEquals("una petición por turno", 2, fake.requests.size)
+        assertEquals(
+            listOf("primero"),
+            fake.requests[1].history.map { it.text }
+        )
     }
 
     // ---------------------------------------------------------------
@@ -440,15 +524,20 @@ class CapriCancellationFallbackRaceTest {
         }
     }
 
-    /** Cliente que responde inmediatamente con un resultado fijo. */
+    /**
+     * Cliente que responde con resultados guionizados por llamada
+     * (repite el último cuando se agota la guion).
+     */
     private class ClienteFijo(
-        private val resultado: AiResult
+        vararg resultados: AiResult
     ) : CapriAiClient {
         val requests = mutableListOf<AiRequest>()
+        private val guion = resultados.toList()
 
         override fun ask(request: AiRequest): AiResult {
             requests.add(request)
-            return resultado
+            val indice = (requests.size - 1).coerceAtMost(guion.size - 1)
+            return guion[indice]
         }
     }
 
