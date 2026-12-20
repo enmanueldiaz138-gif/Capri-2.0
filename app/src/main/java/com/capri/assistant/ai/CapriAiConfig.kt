@@ -1,5 +1,7 @@
 package com.capri.assistant.ai
 
+import com.capri.assistant.BuildConfig
+
 /**
  * CONFIGURACIÓN DE LA CONEXIÓN AL MOTOR EXTERNO (Etapa 4).
  *
@@ -51,14 +53,20 @@ object CapriAiConfig {
 
     /**
      * URL del Worker. VACÍO = conexión desactivada (por defecto).
-     * La Etapa 5 la sustituirá por la URL real tras verificar el
-     * despliegue.
+     * El valor lo inyecta cada variante de compilación
+     * (`buildConfigField` CAPRI_ENDPOINT en app/build.gradle.kts).
+     * En el repositorio permanece siempre vacío: ninguna variante
+     * activa la conexión real (Etapa 9.5). Para habilitarla haría
+     * falta la URL real del Worker desplegado, verificado antes.
      */
-    const val ENDPOINT: String = ""
+    val ENDPOINT: String = BuildConfig.CAPRI_ENDPOINT
 
     /**
-     * Secreto compartido con el Worker. Vacío por defecto: los
-     * secretos reales nunca se guardan en el repositorio.
+     * Secreto compartido con el Worker (`X-Capri-Token`). Vacío por
+     * defecto: los secretos reales nunca se guardan en el
+     * repositorio ni en el APK. El valor lo inyecta cada variante
+     * (`buildConfigField` CAPRI_APP_TOKEN); sigue sin configurarse
+     * ninguno (Etapa 9.5).
      */
-    const val APP_TOKEN: String = ""
+    val APP_TOKEN: String = BuildConfig.CAPRI_APP_TOKEN
 }

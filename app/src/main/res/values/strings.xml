@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">CAPRI</string>
+    <!-- Etapa 9.5: el nombre visible lo aporta cada variante de
+         compilación vía resValue "app_name" en app/build.gradle.kts
+         ("CAPRI Dev" en dev, "CAPRI" en production). -->
 </resources>

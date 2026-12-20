@@ -47,20 +47,47 @@ jobs:
       - name: Limpiar
         run: ./gradlew clean --no-daemon
 
-      - name: Pruebas unitarias
-        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+      # Etapa 9.5 — variantes Dev y Production (dimensión
+      # environment). Cada variante ejecuta la suite completa de
+      # pruebas (motor local, consentimiento, cancelación,
+      # concurrencia y contrato) con su BuildConfig real.
+      - name: Pruebas unitarias (Dev)
+        run: ./gradlew testDevDebugUnitTest --no-daemon --stacktrace
 
-      - name: Lint
-        run: ./gradlew lintDebug --no-daemon --stacktrace
+      - name: Pruebas unitarias (Production)
+        run: ./gradlew testProductionDebugUnitTest --no-daemon --stacktrace
 
-      - name: Compilar APK de depuración
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Lint (Dev)
+        run: ./gradlew lintDevDebug --no-daemon --stacktrace
 
+      - name: Lint (Production)
+        run: ./gradlew lintProductionDebug --no-daemon --stacktrace
+
+      # Production debug se compila ÚNICAMENTE para validación; no
+      # se distribuye como versión de producción (sin firma release).
+      - name: Compilar APK de depuración (Dev)
+        run: ./gradlew assembleDevDebug --no-daemon --stacktrace
+
+      - name: Compilar APK de depuración (Production)
+        run: ./gradlew assembleProductionDebug --no-daemon --stacktrace
+
+      - name: Verificar variantes (identificadores y etiquetas)
+        run: |
+          AAPT="$ANDROID_HOME/build-tools/34.0.0/aapt"
+          DEV_APK=app/build/outputs/apk/dev/debug/app-dev-debug.apk
+          PROD_APK=app/build/outputs/apk/production/debug/app-production-debug.apk
+          "$AAPT" dump badging "$DEV_APK" | grep -F "package: name='com.capri.assistant.dev'"
+          "$AAPT" dump badging "$DEV_APK" | grep -F "application-label:'CAPRI Dev'"
+          "$AAPT" dump badging "$PROD_APK" | grep -F "package: name='com.capri.assistant'"
+          "$AAPT" dump badging "$PROD_APK" | grep -F "application-label:'CAPRI'"
+
+      # Único artefacto APK distribuible: el de la variante Dev
+      # (pruebas). El APK de Production NO se publica.
       - name: Publicar el APK
         uses: actions/upload-artifact@v7
         with:
-          name: capri-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: capri-dev-debug-apk
+          path: app/build/outputs/apk/dev/debug/app-dev-debug.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -69,6 +96,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports
-          path: app/build/reports/tests/testDebugUnitTest
+          path: app/build/reports/tests
           if-no-files-found: ignore
           retention-days: 14

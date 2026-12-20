@@ -27,17 +27,21 @@ No es necesario instalar Gradle: el repositorio incluye el **Gradle Wrapper** (`
 ## Cómo compilar
 
 ```bash
-# Compilar el APK de depuración
-./gradlew assembleDebug
+# Compilar los APK de depuración de cada variante (Etapa 9.5)
+./gradlew assembleDevDebug
+./gradlew assembleProductionDebug
 
-# El APK queda en:
-# app/build/outputs/apk/debug/app-debug.apk
+# Los APK quedan en:
+# app/build/outputs/apk/dev/debug/app-dev-debug.apk         (CAPRI Dev)
+# app/build/outputs/apk/production/debug/app-production-debug.apk (CAPRI)
 
-# Ejecutar las pruebas unitarias
-./gradlew testDebugUnitTest
+# Ejecutar las pruebas unitarias (ambas variantes)
+./gradlew testDevDebugUnitTest
+./gradlew testProductionDebugUnitTest
 
-# Análisis estático (lint)
-./gradlew lintDebug
+# Análisis estático (lint) de ambas variantes
+./gradlew lintDevDebug
+./gradlew lintProductionDebug
 
 # Limpiar compilaciones
 ./gradlew clean
@@ -49,7 +53,7 @@ Cada `push` a `main`, cada pull request y cada ejecución manual del workflow **
 
 1. Ve a la pestaña **Actions** del repositorio.
 2. Selecciona la ejecución **Build debug APK** más reciente.
-3. Descarga el artefacto **capri-debug-apk** (disponible 14 días).
+3. Descarga el artefacto **capri-dev-debug-apk** (variante Dev, disponible 14 días). El APK de la variante Production se compila para validación pero **no se publica** (no hay versión de producción firmada).
 
 ---
 
@@ -181,21 +185,21 @@ Este es el eje del proyecto. Reglas verificadas por pruebas automáticas:
 ## Ejecución de pruebas
 
 ```bash
-# Pruebas Android (JVM)
-./gradlew testDebugUnitTest
+# Pruebas Android (JVM; una suite completa por variante)
+./gradlew testDevDebugUnitTest testProductionDebugUnitTest
 
 # Pruebas del Cloudflare Worker (Node 20+; node:test, sin dependencias)
 cd worker && npm test
 ```
 
-- **Android (274 pruebas):** consentimiento y privacidad, concurrencia
+- **Android (303 pruebas por variante; 26 clases):** consentimiento y privacidad, concurrencia
   y cancelación (carreras de revocación, STOP, sustitución de turnos),
   cliente HTTP (contrato, límites, errores, honestidad de origen),
   contratos del motor de inteligencia, y los módulos funcionales
   (`CapriValues`, `CapriLearning`, `CapriReasoning`,
   `CapriConversationAnalysis`, `CapriActivity`, núcleo…). Los informes
   quedan en `app/build/reports/tests/`.
-- **Worker (67 pruebas):** validación de solicitudes, límites,
+- **Worker (81 pruebas):** validación de solicitudes, límites,
   seguridad del token, privacidad del contexto, errores y contrato de
   respuesta.
 - **Integración app ↔ Worker (`WorkerIntegrationTest`):** usa el
