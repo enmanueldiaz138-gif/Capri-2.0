@@ -12,13 +12,24 @@
  */
 
 /**
- * @param {{limit: number, windowMs: number, now: () => number}} options
+ * @param {{limit: number, windowMs: number, now: () => number,
+ *          maxKeys?: number}} options
  */
 export function createRateLimiter(options) {
 
   const limit = options.limit;
   const windowMs = options.windowMs;
   const now = options.now;
+
+  /**
+   * Tope de claves ACTIVAS en memoria (hallazgo H3). Sin él, cada IP
+   * distinta crece el mapa sin límite: la memoria del aislante puede
+   * agotarse, el isolate se reinicia y se pierden los contadores
+   * (elusión de los límites). A cota, la clave NUEVA se niega
+   * (fail-closed); jamás se expulsa un contador activo para hacer
+   * sitio, porque eso reabriría su ventana.
+   */
+  const maxKeys = options.maxKeys ?? 10_000;
 
   /** @type {Map<string, {count: number, windowStart: number}>} */
   const windows = new Map();
@@ -34,8 +45,21 @@ export function createRateLimiter(options) {
       const entry = windows.get(key);
 
       if (entry === undefined || current - entry.windowStart >= windowMs) {
-        windows.set(key, { count: 1, windowStart: current });
+        // Reclamar entradas caducadas ANTES de decidir: acota la
+        // memoria sin tocar jamás contadores activos.
         prune(current);
+
+        if (entry === undefined && windows.size >= maxKeys) {
+          // Mapa lleno de ventanas ACTIVAS: clave nueva sin sitio.
+          // Se niega en lugar de crecer sin límite o expulsar una
+          // ventana válida (que reabriría su límite).
+          return {
+            allowed: false,
+            retryAfterSeconds: Math.max(1, Math.ceil(windowMs / 1000))
+          };
+        }
+
+        windows.set(key, { count: 1, windowStart: current });
         return { allowed: true, retryAfterSeconds: 0 };
       }
 
@@ -53,7 +77,10 @@ export function createRateLimiter(options) {
     }
   };
 
-  /** Acota la memoria: elimina ventanas ya caducadas. */
+  /**
+   * Acota la memoria: elimina SOLO ventanas ya caducadas. Una
+   * limpieza jamás borra contadores válidos ni reabre ventanas.
+   */
   function prune(current) {
 
     for (const [key, entry] of windows) {
