@@ -15,7 +15,7 @@ pruebas se ejecutan con `node --test` (Node ≥ 20).
 
 ```
 ┌────────────────────┐   POST / (JSON)    ┌──────────────────────┐   POST /v1/chat/completions   ┌──────────┐
-│ App Android CAPRI  │ ─────────────────▶ │ capri-grok-bridge    │ ────────────────────────────▶ │ Grok API │
+│ App Android CAPRI  │ ─────────────────▶ │ capri-grok-bridge-*  │ ────────────────────────────▶ │ Grok API │
 │ (Etapa 3, futuro)  │ ◀───────────────── │ (este Worker)        │ ◀──────────────────────────── │ (xAI)    │
 └────────────────────┘  {"reply","model","origin"} / {"error"}└──────────────────────┘   solo texto                   └──────────┘
 ```
@@ -39,6 +39,40 @@ envía la app (`IDENTIDAD`, `RASGOS`, `ESTILO`, `LÍMITES`…) es lo
 expresiones, permisos ni acciones: el Worker no implementa
 herramientas, comandos ni acciones externas, y solo devuelve
 texto plano.
+
+`*` = `-dev` o `-prod`, según el entorno (ver *Entornos*).
+
+## 1.1 Entornos: Dev / Production (Etapa 9.6)
+
+El Worker existe en DOS entornos completamente independientes,
+cada uno con su propio archivo de configuración Wrangler:
+
+| Entorno | Worker | Configuración |
+|---|---|---|
+| **Dev** | `capri-grok-bridge-dev` | `worker/wrangler.dev.toml` |
+| **Production** | `capri-grok-bridge-prod` | `worker/wrangler.prod.toml` |
+
+- **Código compartido, configuración NO compartida:** ambos usan
+  `src/` (sin duplicar código), pero cada archivo TOML es completo y
+  autosuficiente: ningún valor, nombre o secreto se hereda del otro
+  entorno. No hay un `wrangler.toml` común; ejecutar wrangler sin
+  `--config` falla en lugar de usar un entorno por error.
+- **Sin secretos en Git:** `GROK_API_KEY` y `APP_TOKEN` se definen
+  SOLO con `wrangler secret put`, por entorno
+  (`--config wrangler.dev.toml` / `--config wrangler.prod.toml`).
+- **Fail-closed conservado:** sin credenciales configuradas el
+  Worker devuelve error genérico y no sirve (comportamiento probado
+  por `test/environments.test.js` y las pruebas del Worker).
+- **ESTADO: ambos entornos están SIN DESPLEGAR.** No hay secretos
+  configurados, no hay despliegues y Grok sigue desactivado. La
+  separación de entornos no despliega ni activa nada; es solo
+  configuración, pruebas y documentación.
+
+Antes de poder desplegar cualquiera de los dos entornos hace falta
+(una etapa futura, con autorización explícita): cuenta de
+Cloudflare, `wrangler login`, secretos por entorno, límites de
+gasto en la cuenta de xAI, decisión sobre retención/ZDR y la
+configuración de WAF recomendada (ver §5).
 
 ## 2. Solicitudes y respuestas
 
@@ -172,7 +206,8 @@ compatible con el consentimiento pendiente de M-3.
   de otra).
 - **Sin logs:** no existe ninguna llamada a `console.*`; la
   observabilidad de Cloudflare está desactivada en
-  `wrangler.toml`. Los errores devuelven solo códigos.
+  `wrangler.dev.toml` / `wrangler.prod.toml`. Los errores devuelven
+  solo códigos.
 - **Sin memoria permanente** de ningún tipo.
 - **Sin acciones:** el modelo solo genera texto; sin herramientas,
   comandos ni ejecución externa.
@@ -251,8 +286,12 @@ filtro de privacidad del contexto, el límite de solicitudes
 
 ## 5. Despliegue (requiere autorización previa)
 
-> El Worker **no** está desplegado. Estos pasos son para cuando
-> autorices el despliegue. Requieren una cuenta de Cloudflare.
+> El Worker **no** está desplegado (ningún entorno). Estos pasos
+> son para cuando autorices el despliegue. Requieren una cuenta de
+> Cloudflare. Elige el entorno de forma EXPLÍCITA en cada comando
+> (`--config wrangler.dev.toml` o `--config wrangler.prod.toml`):
+> no existe configuración por defecto, precisamente para que ningún
+> entorno se use accidentalmente.
 
 ```bash
 cd worker
@@ -263,10 +302,14 @@ npm install --no-save wrangler
 # 2. Autenticarse con Cloudflare (una sola vez)
 npx wrangler login
 
-# 3. Configurar los secretos SOLO como secretos del Worker
-#    (nunca en archivos, shell con historial, repositorio ni CI)
-npx wrangler secret put GROK_API_KEY   # clave creada en console.x.ai
-npx wrangler secret put APP_TOKEN      # token de acceso de la app
+# 3. Configurar los secretos SOLO como secretos del Worker, POR
+#    ENTORNO (nunca en archivos, shell con historial, repo ni CI)
+#    DEV:
+npx wrangler secret put GROK_API_KEY --config wrangler.dev.toml
+npx wrangler secret put APP_TOKEN --config wrangler.dev.toml
+#    PRODUCTION:
+npx wrangler secret put GROK_API_KEY --config wrangler.prod.toml
+npx wrangler secret put APP_TOKEN --config wrangler.prod.toml
 
 # 4. Endurecer la cuenta de xAI (límites reales de coste):
 #    - Límite de gasto / créditos en console.x.ai → Billing
@@ -283,14 +326,16 @@ npx wrangler secret put APP_TOKEN      # token de acceso de la app
 #      refleja el estado decidido. NO declarar ZDR activo sin
 #      esta verificación real.
 
-# 6. Revisar wrangler.toml (variables no sensibles):
+# 6. Revisar la configuración del entorno elegido
+#    (wrangler.dev.toml o wrangler.prod.toml; variables no sensibles):
 #    - GROK_API_URL / GROK_MODEL / GROK_TIMEOUT_MS / GROK_MAX_TOKENS
 #    - DAILY_REQUEST_BUDGET (presupuesto diario por aislante)
 #    - ALLOWED_ORIGINS (vacío para app nativa)
 #    - ALLOW_PERSONAL_CONTEXT = "false" (hasta resolver M-3)
 
-# 7. Desplegar (produce una URL https://...workers.dev)
-npx wrangler deploy
+# 7. Desplegar SOLO el entorno elegido (URL https://...workers.dev)
+#    DEV:        npx wrangler deploy --config wrangler.dev.toml
+#    PRODUCTION: npx wrangler deploy --config wrangler.prod.toml
 
 # 8. Verificación manual (sin exponer secretos)
 #    Sin token → debe devolver 401 unauthorized:

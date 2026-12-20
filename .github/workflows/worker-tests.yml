@@ -1,4 +1,4 @@
-# Pruebas del Cloudflare Worker (capri-grok-bridge).
+# Pruebas del Cloudflare Worker (capri-grok-bridge-dev / -prod).
 # SOLO pruebas: este workflow NO despliega nada en Cloudflare y
 # NO contiene secretos.
 name: Worker tests

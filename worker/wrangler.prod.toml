@@ -1,18 +1,27 @@
-# CAPRI 2.0 ↔ GROK BRIDGE — configuración de Cloudflare Workers.
+# CAPRI 2.0 ↔ GROK BRIDGE — configuración Cloudflare Workers,
+# ENTORNO PRODUCTION (Etapa 9.6).
+#
+# AÍSLAMIENTO DE ENTORNOS: este archivo es la configuración
+# COMPLETA del entorno production. No comparte nada con wrangler.dev.toml
+# salvo el código fuente (src/). Ningún valor se hereda del otro
+# entorno: lo que no está escrito aquí, no existe para production.
 #
 # SEGURIDAD: en este archivo NO hay secretos. Los secretos se
-# definen SOLO como secretos del Worker:
+# definen SOLO como secretos del Worker, por entorno:
 #
-#     npx wrangler secret put GROK_API_KEY   # clave de la API de Grok
-#     npx wrangler secret put APP_TOKEN      # token de acceso de la app
+#     npx wrangler secret put GROK_API_KEY --config wrangler.prod.toml
+#     npx wrangler secret put APP_TOKEN --config wrangler.prod.toml
 #
 # Prohibido: poner claves o tokens en este archivo, en el
 # repositorio, en el APK, en BuildConfig o en GitHub Actions.
 # (APP_TOKEN viajará en la app en una etapa posterior: es un
 # obstáculo contra el uso abusivo de la URL, NO autenticación
 # fuerte — ver README §Protección del endpoint.)
+#
+# ESTADO: SIN DESPLEGAR. La separación de entornos no despliega
+# nada ni activa a Grok.
 
-name = "capri-grok-bridge"
+name = "capri-grok-bridge-prod"
 main = "src/worker.js"
 compatibility_date = "2026-12-01"
 
@@ -21,8 +30,9 @@ compatibility_date = "2026-12-01"
 [observability]
 enabled = false
 
-# Variables NO sensibles (ajustables por el operador).
-# Los secretos NUNCA van aquí.
+# Variables NO sensibles (ajustables por el operador de PRODUCTION).
+# Los secretos NUNCA van aquí. Cada entorno declara TODAS sus
+# variables: no se hereda ninguna del otro entorno.
 [vars]
 # Endpoint de Grok (Chat Completions: sin continuidad de
 # conversación almacenada; la retención de tráfico por defecto de

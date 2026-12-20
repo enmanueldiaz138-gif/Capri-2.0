@@ -1,0 +1,65 @@
+# CAPRI 2.0 ↔ GROK BRIDGE — configuración Cloudflare Workers,
+# ENTORNO DEV (Etapa 9.6).
+#
+# AÍSLAMIENTO DE ENTORNOS: este archivo es la configuración
+# COMPLETA del entorno dev. No comparte nada con wrangler.prod.toml
+# salvo el código fuente (src/). Ningún valor se hereda del otro
+# entorno: lo que no está escrito aquí, no existe para dev.
+#
+# SEGURIDAD: en este archivo NO hay secretos. Los secretos se
+# definen SOLO como secretos del Worker, por entorno:
+#
+#     npx wrangler secret put GROK_API_KEY --config wrangler.dev.toml
+#     npx wrangler secret put APP_TOKEN --config wrangler.dev.toml
+#
+# Prohibido: poner claves o tokens en este archivo, en el
+# repositorio, en el APK, en BuildConfig o en GitHub Actions.
+# (APP_TOKEN viajará en la app en una etapa posterior: es un
+# obstáculo contra el uso abusivo de la URL, NO autenticación
+# fuerte — ver README §Protección del endpoint.)
+#
+# ESTADO: SIN DESPLEGAR. La separación de entornos no despliega
+# nada ni activa a Grok.
+
+name = "capri-grok-bridge-dev"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+# Sin observabilidad: no se registran cuerpos de solicitud,
+# respuestas ni secretos en logs de Cloudflare.
+[observability]
+enabled = false
+
+# Variables NO sensibles (ajustables por el operador de DEV).
+# Los secretos NUNCA van aquí. Cada entorno declara TODAS sus
+# variables: no se hereda ninguna del otro entorno.
+[vars]
+# Endpoint de Grok (Chat Completions: sin continuidad de
+# conversación almacenada; la retención de tráfico por defecto de
+# xAI es de 30 días salvo ZDR — ver README §Retención de datos).
+GROK_API_URL = "https://api.x.ai/v1/chat/completions"
+
+# Modelo recomendado por x.ai (documentación, nov 2026).
+GROK_MODEL = "grok-4.7"
+
+# Timeout de la llamada a Grok (milisegundos).
+GROK_TIMEOUT_MS = "30000"
+
+# Máximo de tokens de la respuesta del modelo.
+GROK_MAX_TOKENS = "2048"
+
+# Presupuesto diario de llamadas al motor POR AISLANTE del Worker
+# (acota el coste del abuso; no es cuota global — ver README).
+DAILY_REQUEST_BUDGET = "500"
+
+# CORS: lista exacta de orígenes web autorizados, separada por
+# comas. VACÍO = sin cabeceras CORS (consumo previsto: app
+# Android nativa). No se permite '*'. No inventar dominios.
+ALLOWED_ORIGINS = ""
+
+# PRIVACIDAD (auditoría M-3, pendiente de resolver):
+# "false" = las secciones con información personal del usuario
+# (intereses, experiencias, aprendizajes) NO se envían a Grok.
+# No activar "true" antes de resolver el consentimiento de cada
+# dato con el usuario.
+ALLOW_PERSONAL_CONTEXT = "false"
