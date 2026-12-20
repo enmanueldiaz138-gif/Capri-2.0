@@ -318,8 +318,9 @@ accede a credenciales.
 ```bash
 cd worker
 
-# 1. Instalar wrangler (herramienta oficial, no se guarda en el repo)
-npm install --no-save wrangler
+# 1. Instalar la versión FIJADA de wrangler (devDependency exacta
+#    en package.json + package-lock.json; nunca una versión suelta)
+npm ci
 
 # 2. Autenticarse con Cloudflare (una sola vez)
 npx wrangler login
