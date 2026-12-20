@@ -1,4 +1,4 @@
-# Pruebas del Cloudflare Worker (capri-grok-bridge).
+# Pruebas del Cloudflare Worker (capri-grok-bridge-dev / -prod).
 # SOLO pruebas: este workflow NO despliega nada en Cloudflare y
 # NO contiene secretos.
 name: Worker tests
@@ -33,6 +33,19 @@ jobs:
         with:
           node-version: '22'
 
-      # Sin dependencias que instalar: las pruebas usan node:test.
+      # Wrangler está fijado en devDependencies (versión exacta +
+      # package-lock) SOLO para validar la configuración en modo
+      # dry-run: no despliega, no pide credenciales y no activa nada.
+      - name: Instalar dependencias fijadas (wrangler, solo validación)
+        run: npm ci
+
       - name: Ejecutar pruebas del Worker
         run: npm test
+
+      # Validación REAL de las configuraciones con Wrangler
+      # (deploy --dry-run sobre cada archivo de entorno).
+      - name: Validar configuración Wrangler (Dev)
+        run: npm run validate:dev
+
+      - name: Validar configuración Wrangler (Production)
+        run: npm run validate:prod

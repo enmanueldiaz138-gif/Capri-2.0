@@ -3,11 +3,19 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Puente Cloudflare Worker entre CAPRI 2.0 y la API de Grok. Sin dependencias; pruebas con node:test.",
+  "description": "Puente Cloudflare Worker entre CAPRI 2.0 y la API de Grok. Entornos independientes dev/production (wrangler.dev.toml / wrangler.prod.toml). Sin dependencias de ejecución; pruebas con node:test.",
   "scripts": {
     "test": "node --test",
-    "dev": "npx wrangler dev",
-    "deploy": "npx wrangler deploy"
+    "dev": "npx wrangler dev --config wrangler.dev.toml",
+    "dev:prod": "npx wrangler dev --config wrangler.prod.toml",
+    "deploy:dev": "npx wrangler deploy --config wrangler.dev.toml",
+    "deploy:prod": "npx wrangler deploy --config wrangler.prod.toml",
+    "validate:dev": "wrangler deploy --dry-run --config wrangler.dev.toml --outdir .wrangler/dev-dryrun",
+    "validate:prod": "wrangler deploy --dry-run --config wrangler.prod.toml --outdir .wrangler/prod-dryrun",
+    "validate": "npm run validate:dev && npm run validate:prod"
+  },
+  "devDependencies": {
+    "wrangler": "4.176.0"
   },
   "engines": {
     "node": ">=20"
