@@ -17,6 +17,7 @@ import com.capri.assistant.ai.ConsentGatedClient
 import com.capri.assistant.ai.ExternalOutcome
 import com.capri.assistant.core.CapriCore
 import com.capri.assistant.core.CapriTurn
+import com.capri.assistant.core.ReplyCommitGuard
 import com.capri.assistant.expression.CapriExpressionState
 import java.util.UUID
 import java.util.concurrent.CancellationException
@@ -179,6 +180,18 @@ class CapriChatViewModel(
     }
 
     /**
+     * Guardia de COMMIT de respuesta (H5/D2): serializa la validación
+     * de vigencia del turno y el registro de la respuesta en el
+     * núcleo frente a la invalidación de [supersedePending] (mismo
+     * [turnMonitor], el monitor sobre el que se incrementa la
+     * generación). Sin I/O en la sección crítica.
+     */
+    private val replyCommitGuard = ReplyCommitGuard(
+        lock = turnMonitor,
+        isTurnCurrent = { turnIsCurrent() }
+    )
+
+    /**
      * Costura de PRUEBA (solo tests): punto inmediatamente ANTES
      * de iniciar la solicitud externa ([CapriAiClient.ask]), para
      * reproducir la ventana entre el inicio de la tarea y la
@@ -194,6 +207,15 @@ class CapriChatViewModel(
      * producción.
      */
     internal var testHookBeforeGateEntry: (() -> Unit)? = null
+
+    /**
+     * Costura de PRUEBA (solo tests): punto DESPUÉS de generar el
+     * turno (respuesta ya comprometida en el núcleo) e
+     * inmediatamente ANTES de publicarlo. Reproduce la ventana entre
+     * el commit de la respuesta y la publicación. Nunca se asigna en
+     * producción.
+     */
+    internal var testHookAfterGenerate: (() -> Unit)? = null
 
     private val lock = Any()
     private var pendingReply: FutureTask<*>? = null
@@ -261,7 +283,7 @@ class CapriChatViewModel(
             turnGeneration.set(myGeneration)
             try {
                 val turn = try {
-                    core.generateReply(trimmed)
+                    core.generateReply(trimmed, commitGuard = replyCommitGuard)
                 } catch (cancelled: CancellationException) {
                     // Cancelación propagada hasta aquí: el turno se
                     // abandona sin publicarse (sin fallback).
@@ -271,6 +293,7 @@ class CapriChatViewModel(
                     null
                 }
                 if (turn != null) {
+                    testHookAfterGenerate?.invoke()
                     publishTurn(turn, myGeneration)
                 } else {
                     clearWaiting(myGeneration)

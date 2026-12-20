@@ -115,6 +115,30 @@ data class CapriTurn(
     val origin: CapriReplyOrigin = CapriReplyOrigin.LOCAL_ENGINE
 )
 
+/**
+ * GUARDIA DE COMMIT DE RESPUESTA (Etapa 6.4, H5).
+ *
+ * Serializa la validación de vigencia del turno y el registro de la
+ * respuesta en el contexto temporal ([CapriCore.generateReply])
+ * frente a la invalidación del turno (`supersedePending` de la
+ * ViewModel), que incrementa la generación sobre el MISMO [lock].
+ * Garantía de orden (operación atómica, sin I/O en la sección):
+ *
+ *  - si la invalidación del turno gana, la respuesta NO se registra
+ *    (el commit se rechaza con [CancellationException]);
+ *  - si el registro gana, queda ordenado ANTES de la invalidación
+ *    del turno (la respuesta se comprometió con el turno vigente).
+ *
+ * Sin guardia (usos directos del núcleo), el registro se produce
+ * sin comprobación de vigencia, como hasta ahora.
+ */
+class ReplyCommitGuard(
+    /** Monitor compartido con la invalidación del turno. */
+    val lock: Any,
+    /** ¿El turno que solicita el commit sigue siendo el vigente? */
+    val isTurnCurrent: () -> Boolean
+)
+
 class CapriCore(
     /**
      * Motor de inteligencia externo opcional.
@@ -123,6 +147,22 @@ class CapriCore(
      */
     private val aiClient: CapriAiClient? = null
 ) {
+
+    /**
+     * Costura de PRUEBA (solo tests): justo ANTES del commit de la
+     * respuesta (fuera de la sección crítica). Reproduce la ventana
+     * en la que una cancelación puede llegar antes del commit.
+     * Nunca se asigna en producción.
+     */
+    internal var testHookBeforeReplyCommit: (() -> Unit)? = null
+
+    /**
+     * Costura de PRUEBA (solo tests): DENTRO de la sección crítica
+     * del commit, con el monitor de la guardia ya retenido y la
+     * vigencia ya validada. Reproduce el orden "el registro gana".
+     * Nunca se asigna en producción.
+     */
+    internal var testHookDuringReplyCommit: (() -> Unit)? = null
 
     // IDENTIDAD
 
@@ -291,7 +331,8 @@ class CapriCore(
      */
     fun generateReply(
         message: String,
-        messageId: String = UUID.randomUUID().toString()
+        messageId: String = UUID.randomUUID().toString(),
+        commitGuard: ReplyCommitGuard? = null
     ): CapriTurn? {
 
         val result =
@@ -312,13 +353,35 @@ class CapriCore(
 
         val replyText = aiText ?: reply.text
 
-        // La respuesta de CAPRI queda en el contexto temporal.
-        registerContext(
-            id = UUID.randomUUID().toString(),
-            content = replyText,
-            type = ContextType.CAPRI_RESPONSE,
-            importance = 4
-        )
+        // H5 (D2): el registro de la respuesta en el contexto temporal
+        // se protege frente a la invalidación del turno. La validación
+        // de vigencia y el registro se ejecutan en la MISMA sección
+        // crítica en la que supersedePending() invalida el turno (el
+        // monitor de la guardia): o la invalidación gana —y la
+        // respuesta jamás se registra—, o el registro gana —y queda
+        // ordenado antes de la invalidación—. Solo estado en memoria
+        // dentro de la sección: sin I/O ni llamadas de red.
+        testHookBeforeReplyCommit?.invoke()
+        val registrarRespuesta: () -> Unit = {
+            registerContext(
+                id = UUID.randomUUID().toString(),
+                content = replyText,
+                type = ContextType.CAPRI_RESPONSE,
+                importance = 4
+            )
+        }
+        val guardia = commitGuard
+        if (guardia == null) {
+            registrarRespuesta()
+        } else {
+            synchronized(guardia.lock) {
+                if (!guardia.isTurnCurrent()) {
+                    throw CancellationException("Turno obsoleto: respuesta no registrada")
+                }
+                testHookDuringReplyCommit?.invoke()
+                registrarRespuesta()
+            }
+        }
 
         return CapriTurn(
             messageId = result.messageId,
