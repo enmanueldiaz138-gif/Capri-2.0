@@ -338,9 +338,9 @@ class CapriChatAiIntegrationTest {
         // el proveedor real de integridad falla SIN LANZAR, la
         // solicitud externa NO se transmite (sin token válido) y
         // CAPRI continúa funcionando con LOCAL_ENGINE.
-        val integridadRota = PlayIntegrityTokenSource(projectNumber = 42L) {
+        val integridadRota = PlayIntegrityTokenSource({
             throw IllegalStateException("Play Services no disponible")
-        }
+        })
         assertNull(integridadRota.tokenFor("hash-cualquiera"))
 
         // Cliente REAL con la fuente de integridad rota: jamás

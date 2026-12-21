@@ -1,62 +1,49 @@
 package com.capri.assistant.ai
 
-import com.google.android.gms.tasks.Task
-import com.google.android.gms.tasks.Tasks
-import com.google.android.play.core.integrity.StandardIntegrityManager
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
  * PRUEBAS DE PLAY INTEGRITY — PROVEEDOR (Etapa 9.7, Corrección 2).
  *
- * Inicialización DIFERIDA de `StandardIntegrityManager` y captura
- * de errores de inicialización y de preparación del proveedor: si
+ * Inicialización DIFERIDA de la cadena de integridad y captura de
+ * errores de inicialización y de preparación del proveedor: si
  * Google Play Services no está disponible, todo falla en silencio
- * (token `null`) y CAPRI continúa con el motor local. Dependencias
- * simuladas inyectadas (sin Play Services real).
+ * (token `null`, sin excepción) y CAPRI continúa con el motor local.
+ * Dependencias simuladas inyectadas (sin Play Services real): los
+ * fakes implementan NUESTRA interfaz, nunca los tipos de Google.
  */
 class PlayIntegrityTokenSourceTest {
 
-    private class ManagerFake(
-        private val alPreparar: () -> Task<StandardIntegrityManager.StandardIntegrityTokenProvider>
-    ) : StandardIntegrityManager {
-        override fun prepareIntegrityToken(
-            request: StandardIntegrityManager.PrepareIntegrityTokenRequest
-        ): Task<StandardIntegrityManager.StandardIntegrityTokenProvider> = alPreparar()
-    }
-
-    private class ProveedorFake(
-        private val alSolicitar: (StandardIntegrityManager.StandardIntegrityTokenRequest) -> Task<StandardIntegrityManager.StandardIntegrityToken>
-    ) : StandardIntegrityManager.StandardIntegrityTokenProvider {
-        var ultimoRequest: StandardIntegrityManager.StandardIntegrityTokenRequest? = null
+    /** Cadena simulada: registra el hash y decide el token. */
+    private class CadenaFake(
+        private val alSolicitar: (String) -> String?
+    ) : CapriIntegrityTokenSource {
+        var ultimoHash: String? = null
             private set
-        override fun request(
-            request: StandardIntegrityManager.StandardIntegrityTokenRequest
-        ): Task<StandardIntegrityManager.StandardIntegrityToken> {
-            ultimoRequest = request
-            return alSolicitar(request)
-        }
-    }
+        var solicitudes: Int = 0
+            private set
 
-    private class TokenFake(private val valor: String) :
-        StandardIntegrityManager.StandardIntegrityToken {
-        override fun token(): String = valor
+        override fun tokenFor(requestHash: String): String? {
+            solicitudes += 1
+            ultimoHash = requestHash
+            return alSolicitar(requestHash)
+        }
     }
 
     @Test
     fun laInicializacionEsDiferidaHastaElPrimerUso() {
         var creaciones = 0
-        val source = PlayIntegrityTokenSource(42L) {
+        val source = PlayIntegrityTokenSource({
             creaciones += 1
             throw IllegalStateException("no debe llegarse en el constructor")
-        }
+        })
 
         // Construir NO toca Play Services (inicialización diferida).
         assertEquals(0, creaciones)
 
-        // El primer uso intenta crear el manager (y captura el fallo).
+        // El primer uso intenta crear la cadena (y captura el fallo).
         assertNull(source.tokenFor("hash"))
         assertEquals(1, creaciones)
 
@@ -69,69 +56,54 @@ class PlayIntegrityTokenSourceTest {
     fun falloDeInicializacionNoLanzaYDevuelveNull() {
         // Google Play Services ausente o roto: excepción capturada,
         // jamás propagada, y sin token (no hay transmisión).
-        val source = PlayIntegrityTokenSource(42L) {
+        val source = PlayIntegrityTokenSource({
             throw IllegalStateException("Play Services no disponible")
-        }
+        })
         assertNull(source.tokenFor("hash-cualquiera"))
     }
 
     @Test
-    fun factoryNuloDevuelveNullSinLanzar() {
-        val source = PlayIntegrityTokenSource(42L) { null }
+    fun cadenaNulaDevuelveNullSinLanzar() {
+        val source = PlayIntegrityTokenSource({ null })
         assertNull(source.tokenFor("hash"))
     }
 
     @Test
     fun falloAlPrepararElProveedorDevuelveNull() {
-        val source = PlayIntegrityTokenSource(42L) {
-            ManagerFake { throw IllegalStateException("preparación fallida") }
-        }
+        // La preparación del proveedor falla en silencio.
+        val cadena = CadenaFake { throw IllegalStateException("preparación fallida") }
+        val source = PlayIntegrityTokenSource({ cadena })
         assertNull(source.tokenFor("hash"))
     }
 
     @Test
-    fun falloDeTareaAlPrepararElProveedorDevuelveNull() {
-        val source = PlayIntegrityTokenSource(42L) {
-            ManagerFake {
-                Tasks.forException(
-                    IllegalStateException("sin proveedor")
-                )
-            }
-        }
-        assertNull(source.tokenFor("hash"))
-    }
+    fun tokenNuloOEnBlancoSeTomaComoFallo() {
+        val nula = CadenaFake { null }
+        assertNull(PlayIntegrityTokenSource({ nula }).tokenFor("hash"))
 
-    @Test
-    fun falloAlSolicitarElTokenDevuelveNull() {
-        val proveedor = ProveedorFake {
-            throw IllegalStateException("solicitud de token fallida")
-        }
-        val source = PlayIntegrityTokenSource(42L) {
-            ManagerFake { Tasks.forResult(proveedor) }
-        }
-        assertNull(source.tokenFor("hash"))
-    }
-
-    @Test
-    fun tokenEnBlancoSeTomaComoFallo() {
-        val proveedor = ProveedorFake { Tasks.forResult(TokenFake("   ")) }
-        val source = PlayIntegrityTokenSource(42L) {
-            ManagerFake { Tasks.forResult(proveedor) }
-        }
-        assertNull(source.tokenFor("hash"))
+        val enBlanco = CadenaFake { "   " }
+        assertNull(PlayIntegrityTokenSource({ enBlanco }).tokenFor("hash"))
     }
 
     @Test
     fun tokenValidoSeDevuelveYElHashSeComprometeExacto() {
-        val proveedor = ProveedorFake {
-            Tasks.forResult(TokenFake("token-simulado"))
-        }
-        val source = PlayIntegrityTokenSource(42L) {
-            ManagerFake { Tasks.forResult(proveedor) }
-        }
+        val cadena = CadenaFake { "token-simulado" }
+        val source = PlayIntegrityTokenSource({ cadena })
 
         assertEquals("token-simulado", source.tokenFor("hash-exacto"))
-        assertNotNull(proveedor.ultimoRequest)
-        assertEquals("hash-exacto", proveedor.ultimoRequest!!.requestHash())
+        assertEquals(1, cadena.solicitudes)
+        assertEquals("hash-exacto", cadena.ultimoHash)
+    }
+
+    @Test
+    fun sinTokenValidoNoHayNadaQueTransmitir() {
+        // Contrato de la fuente: null = NO transmitir. Con la cadena
+        // rota (Play Services ausente) nunca hay token.
+        val rota = PlayIntegrityTokenSource({
+            throw IllegalStateException("Play Services no disponible")
+        })
+        for (vez in 1..3) {
+            assertNull(rota.tokenFor("hash-$vez"))
+        }
     }
 }

@@ -20,8 +20,8 @@ import java.util.concurrent.TimeUnit
  *  - El APK no contiene claves privadas ni credenciales de Google.
  *  - El proveedor preparado se conserva SOLO en memoria durante la
  *    sesión (sin almacenamiento persistente).
- *  - Cualquier fallo del proveedor devuelve null y la solicitud NO
- *    se transmite (la app sigue con el motor local).
+ *  - Cualquier fallo devuelve null y la solicitud NO se transmite
+ *    (la app sigue con el motor local, LOCAL_ENGINE).
  */
 
 /**
@@ -56,37 +56,23 @@ object CapriIntegrity {
 }
 
 /**
- * Proveedor REAL de tokens con la Play Integrity Standard API
- * (`StandardIntegrityManager`). El proveedor preparado se conserva
- * en memoria durante la sesión y se reutiliza entre solicitudes.
+ * Cadena REAL de Play Integrity (`StandardIntegrityManager`).
  *
- * INICIALIZACIÓN DIFERIDA: `StandardIntegrityManager` NO se crea en
- * el constructor, sino en el primer uso. TODOS los fallos —
- * inicialización (p. ej. Google Play Services ausente o roto),
- * preparación del proveedor, solicitud de token o credenciales del
- * proyecto— se capturan y devuelven `null`: jamás lanzan hacia el
- * llamador. Sin token válido la solicitud NO se transmite y CAPRI
- * continúa funcionando con el motor local (LOCAL_ENGINE).
+ * Los tipos de Google solo se INVOCAN desde aquí (nunca se
+ * implementan ni se exponen), y TODOS los errores — creación del
+ * manager (p. ej. Google Play Services ausente o roto),
+ * preparación del proveedor o solicitud del token — se capturan y
+ * devuelven `null`: jamás se lanzan hacia el llamador.
  */
-class PlayIntegrityTokenSource internal constructor(
-    private val projectNumber: Long,
-    /**
-     * Crea el `StandardIntegrityManager`. Inyección para pruebas
-     * (dependencias simuladas); en producción se usa el constructor
-     * público con Context, que delega aquí.
-     */
-    private val managerFactory: () -> StandardIntegrityManager?
+internal class PlayIntegrityChain(
+    private val appContext: Context,
+    private val projectNumber: Long
 ) : CapriIntegrityTokenSource {
-
-    constructor(appContext: Context, projectNumber: Long) : this(
-        projectNumber,
-        { IntegrityManagerFactory.createStandard(appContext) }
-    )
 
     /** DIFERIDO y tolerante a fallos: null si Play Services falla. */
     private val manager: StandardIntegrityManager? by lazy {
         try {
-            managerFactory()
+            IntegrityManagerFactory.createStandard(appContext)
         } catch (_: Exception) {
             null
         }
@@ -95,6 +81,23 @@ class PlayIntegrityTokenSource internal constructor(
     /** Proveedor preparado, SOLO en memoria (volátil de sesión). */
     @Volatile
     private var provider: StandardIntegrityManager.StandardIntegrityTokenProvider? = null
+
+    override fun tokenFor(requestHash: String): String? {
+        return try {
+            val prepared = prepare() ?: return null
+            val request = StandardIntegrityManager.StandardIntegrityTokenRequest.builder()
+                .setRequestHash(requestHash)
+                .build()
+            val response = Tasks.await(
+                prepared.request(request),
+                TOKEN_TIMEOUT_SECONDS,
+                TimeUnit.SECONDS
+            )
+            response.token().takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun prepare(): StandardIntegrityManager.StandardIntegrityTokenProvider? {
         provider?.let { return it }
@@ -115,25 +118,48 @@ class PlayIntegrityTokenSource internal constructor(
         }
     }
 
-    override fun tokenFor(requestHash: String): String? {
-        return try {
-            val prepared = prepare() ?: return null
-            val request = StandardIntegrityManager.StandardIntegrityTokenRequest.builder()
-                .setRequestHash(requestHash)
-                .build()
-            val response = Tasks.await(
-                prepared.request(request),
-                TOKEN_TIMEOUT_SECONDS,
-                TimeUnit.SECONDS
-            )
-            response.token().takeIf { it.isNotBlank() }
+    private companion object {
+        const val PREPARE_TIMEOUT_SECONDS = 10L
+        const val TOKEN_TIMEOUT_SECONDS = 10L
+    }
+}
+
+/**
+ * Proveedor de tokens de Play Integrity de la app.
+ *
+ * INICIALIZACIÓN DIFERIDA: la cadena real NO se crea hasta la
+ * primera solicitud de token. TODOS los fallos —de inicialización,
+ * de preparación del proveedor o de solicitud— se capturan aquí y
+ * devuelven `null` sin excepción hacia el llamador. Sin token
+ * válido la solicitud NO se transmite y CAPRI continúa
+ * funcionando con el motor local (LOCAL_ENGINE).
+ */
+class PlayIntegrityTokenSource internal constructor(
+    /** Crea la cadena de tokens (inyección para pruebas). */
+    private val chainFactory: () -> CapriIntegrityTokenSource?
+) : CapriIntegrityTokenSource {
+
+    constructor(appContext: Context, projectNumber: Long) : this(
+        { PlayIntegrityChain(appContext, projectNumber) }
+    )
+
+    /** DIFERIDO: nada se toca hasta el primer uso; null si falla. */
+    private val chain: CapriIntegrityTokenSource? by lazy {
+        try {
+            chainFactory()
         } catch (_: Exception) {
             null
         }
     }
 
-    private companion object {
-        const val PREPARE_TIMEOUT_SECONDS = 10L
-        const val TOKEN_TIMEOUT_SECONDS = 10L
+    override fun tokenFor(requestHash: String): String? {
+        val actual = chain ?: return null
+        return try {
+            // Contrato: token ausente o en blanco = fallo (no
+            // transmitir). Se refuerza aquí, además de en la cadena.
+            actual.tokenFor(requestHash)?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
     }
 }
