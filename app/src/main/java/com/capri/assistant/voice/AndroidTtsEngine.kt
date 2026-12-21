@@ -28,9 +28,8 @@ class AndroidTtsEngine(context: Context) : CapriVoiceEngine {
     private var tts: TextToSpeech? = null
     private var chosenVoice: android.speech.tts.Voice? = null
 
-    /** Callback de fin de la locución vigente (una sola). */
-    private var doneCallback: ((String) -> Unit)? = null
-    private var doneId: String? = null
+    /** Ranura del callback de fin de locución (D-1: invoca FUERA de su bloqueo). */
+    private val slot = DoneCallbackSlot()
 
     private var released = false
 
@@ -57,14 +56,10 @@ class AndroidTtsEngine(context: Context) : CapriVoiceEngine {
 
                 override fun onDone(utteranceId: String?) {
                     val id = utteranceId ?: return
-                    synchronized(this@AndroidTtsEngine) {
-                        if (id == doneId) {
-                            val callback = doneCallback
-                            doneCallback = null
-                            doneId = null
-                            callback?.invoke(id)
-                        }
-                    }
+                    // La ranura captura bajo SU bloqueo y invoca el
+                    // callback FUERA de él (corrección D-1): sin
+                    // inversión de orden con el controlador de voz.
+                    slot.complete(id)
                 }
 
                 override fun onError(utteranceId: String?) {
@@ -126,17 +121,11 @@ class AndroidTtsEngine(context: Context) : CapriVoiceEngine {
             return false
         }
         return try {
-            synchronized(this) {
-                doneCallback = onDone
-                doneId = utteranceId
-            }
+            slot.register(utteranceId, onDone)
             val code = motor.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             code == TextToSpeech.SUCCESS
         } catch (_: Exception) {
-            synchronized(this) {
-                doneCallback = null
-                doneId = null
-            }
+            slot.clear()
             false
         }
     }
@@ -159,9 +148,7 @@ class AndroidTtsEngine(context: Context) : CapriVoiceEngine {
         }
         tts = null
         chosenVoice = null
-        synchronized(this) {
-            doneCallback = null
-            doneId = null
-        }
+        // Tras la liberación no se invoca ningún callback más.
+        slot.clear()
     }
 }

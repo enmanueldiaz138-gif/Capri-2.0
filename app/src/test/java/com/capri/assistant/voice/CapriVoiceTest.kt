@@ -205,4 +205,40 @@ class CapriVoiceTest {
         assertFalse(voice.isSpeaking.value)
         assertFalse(voice.enabled.value)
     }
+
+    @Test
+    fun stopConcurrentEConFinalizacionTtsTerminaSinBloqueo() {
+        // STOP concurrente con la finalización natural de la locución
+        // (Etapa 9.9A-F): ambos caminos terminan y el estado final es
+        // «no hablando», sin importar el orden.
+        val engine = FakeEngine()
+        val voice = CapriVoice(engine)
+        voice.setEnabled(true)
+        voice.speak("locución", "m1")
+
+        val barrera = java.util.concurrent.CyclicBarrier(2)
+        val fin = java.util.concurrent.CountDownLatch(2)
+        val hiloStop = Thread {
+            barrera.await()
+            voice.stop()
+            fin.countDown()
+        }
+        val hiloFin = Thread {
+            barrera.await()
+            engine.terminarLocucionActual()
+            fin.countDown()
+        }
+        hiloStop.start()
+        hiloFin.start()
+
+        assertTrue(
+            "STOP y finalización no terminaron: posible bloqueo",
+            fin.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        )
+        hiloStop.join(1000)
+        hiloFin.join(1000)
+        assertFalse(hiloStop.isAlive)
+        assertFalse(hiloFin.isAlive)
+        assertFalse(voice.isSpeaking.value)
+    }
 }
