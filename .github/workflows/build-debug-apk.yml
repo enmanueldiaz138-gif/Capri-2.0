@@ -137,7 +137,7 @@ jobs:
           git checkout --orphan apk-9-8i
           git rm -rf --cached . --quiet || true
           cp app/build/outputs/apk/internal/debug/app-internal-debug.apk app-internal-debug.apk
-          git add app-internal-debug.apk
+          git add -f app-internal-debug.apk
           git commit -m "Etapa 9.8I: APK Internal de depuración (entrega manual)"
           git push -f origin apk-9-8i
 
