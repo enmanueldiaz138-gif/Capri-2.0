@@ -13,11 +13,12 @@ CAPRI es una inteligencia artificial conversacional con una personalidad definid
 | Componente | Versión |
 |---|---|
 | JDK | 17 |
-| Android Gradle Plugin | 8.5.2 |
-| Gradle | 8.7 (incluido mediante el Wrapper) |
+| Android Gradle Plugin | 8.9.2 |
+| Gradle | 8.11.1 (incluido mediante el Wrapper) |
 | Kotlin | 1.9.24 |
 | Jetpack Compose | BOM 2024.06.00 |
-| compileSdk / targetSdk | 34 |
+| compileSdk / targetSdk | 36 |
+| Build Tools | 36.0.0 |
 | minSdk | 31 (Android 12) |
 
 No es necesario instalar Gradle: el repositorio incluye el **Gradle Wrapper** (`./gradlew`).
@@ -122,8 +123,13 @@ producción.
 
 #### CI del AAB (manual)
 
-El workflow **Build internal AAB** se ejecuta solo con
-`workflow_dispatch`: compila `internalRelease` **sin claves**,
+El workflow **Build internal AAB** se ejecuta con
+`workflow_dispatch` y, temporalmente, con `push` limitado a la rama
+`stage/9-8b-aab-internal` (GitHub solo permite despachar con
+`workflow_dispatch` los workflows cuyo archivo existe en la rama
+principal; el disparador `push` es **temporal** y deberá eliminarse
+cuando esta etapa se integre en `main`, quedando solo
+`workflow_dispatch`). Compila `internalRelease` **sin claves**,
 comprueba que únicamente `internalRelease` puede generar bundle y
 valida paquete, etiqueta, versión, SDK, endpoint Dev y ausencia de
 credenciales (`scripts/validar-aab-internal.sh`). Publica solo el
