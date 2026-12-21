@@ -79,15 +79,62 @@ object CapriAiConfig {
     val GCP_PROJECT_NUMBER: Long = BuildConfig.CAPRI_GCP_PROJECT_NUMBER
 
     /**
-     * Regla de separación Dev/Production (Etapa 9.7): SOLO la
-     * variante `production` puede construir el cliente externo, y
-     * solo con número de proyecto configurado (> 0). `dev` queda
-     * exclusivamente en el motor local, sin acceso al Worker de
-     * producción. Función pura y explicable: los parámetros
-     * permiten probar la regla con valores arbitrarios.
+     * Regla de separación de entornos (Etapas 9.7 y 9.8A):
+     *
+     *  - `dev` queda EXCLUSIVAMENTE en el motor local, sin acceso a
+     *    ningún Worker, nunca;
+     *  - `production` conserva su regla de la Etapa 9.7: solo con
+     *    número de proyecto configurado (> 0). Sus valores por
+     *    defecto siguen siendo endpoint vacío y proyecto 0
+     *    (conexión desactivada);
+     *  - `internal` (pruebas internas de Play, Etapa 9.8A) solo
+     *    puede construir el cliente externo con endpoint HTTPS del
+     *    entorno DEV [esEndpointWorkerDev] y proyecto > 0. Un
+     *    endpoint de producción —por configuración accidental— no
+     *    supera la validación: nunca se apunta a producción.
+     *
+     * Función pura y explicable: los parámetros permiten probar la
+     * regla con valores arbitrarios.
      */
     fun canBuildExternalClient(
         flavor: String = BuildConfig.FLAVOR,
-        projectNumber: Long = GCP_PROJECT_NUMBER
-    ): Boolean = flavor == "production" && projectNumber > 0L
+        projectNumber: Long = GCP_PROJECT_NUMBER,
+        endpoint: String = ENDPOINT
+    ): Boolean = when (flavor) {
+        "production" -> projectNumber > 0L
+        "internal" -> projectNumber > 0L && esEndpointWorkerDev(endpoint)
+        else -> false // dev (y cualquier otra): solo motor local
+    }
+
+    /**
+     * ¿[endpoint] pertenece al entorno DEV?
+     *
+     * Solo se acepta la forma HTTPS del Worker Dev desplegado con
+     * `wrangler.dev.toml` (`name = "capri-grok-bridge-dev"`), es
+     * decir `https://capri-grok-bridge-dev.<subdominio>.workers.dev`
+     * (con o sin barra final). Cualquier otra cosa se rechaza:
+     * vacío, `http://`, esquemas desconocidos, credenciales en la
+     * URL, puertos no estándar, el Worker de producción
+     * (`capri-grok-bridge-prod`) y dominios ajenos a `workers.dev`.
+     * Así `internal` jamás puede apuntar a producción por una
+     * configuración local accidental.
+     */
+    fun esEndpointWorkerDev(endpoint: String): Boolean {
+        val uri = try {
+            java.net.URI(endpoint.trim())
+        } catch (_: Exception) {
+            return false
+        }
+        if (!"https".equals(uri.scheme, ignoreCase = true)) return false
+        if (uri.userInfo != null) return false
+        if (uri.port != -1 && uri.port != 443) return false
+        val host = uri.host?.lowercase() ?: return false
+        if (!HOST_WORKER_DEV.matches(host)) return false
+        // Sin consulta ni fragmento: la URL es solo el origen.
+        return uri.query == null && uri.fragment == null
+    }
+
+    /** Forma exacta del Worker Dev en `*.workers.dev` (Cloudflare). */
+    private val HOST_WORKER_DEV =
+        Regex("^capri-grok-bridge-dev\\.[a-z0-9-]+\\.workers\\.dev$")
 }

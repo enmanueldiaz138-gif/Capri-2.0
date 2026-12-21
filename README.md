@@ -30,22 +30,50 @@ No es necesario instalar Gradle: el repositorio incluye el **Gradle Wrapper** (`
 # Compilar los APK de depuración de cada variante (Etapa 9.5)
 ./gradlew assembleDevDebug
 ./gradlew assembleProductionDebug
+# Variante internal (pruebas internas de Play, Etapa 9.8A):
+./gradlew assembleInternalDebug
 
 # Los APK quedan en:
 # app/build/outputs/apk/dev/debug/app-dev-debug.apk         (CAPRI Dev)
 # app/build/outputs/apk/production/debug/app-production-debug.apk (CAPRI)
+# app/build/outputs/apk/internal/debug/app-internal-debug.apk (CAPRI Test Interno)
 
-# Ejecutar las pruebas unitarias (ambas variantes)
+# Ejecutar las pruebas unitarias (las tres variantes)
 ./gradlew testDevDebugUnitTest
 ./gradlew testProductionDebugUnitTest
+./gradlew testInternalDebugUnitTest
 
-# Análisis estático (lint) de ambas variantes
+# Análisis estático (lint) de las tres variantes
 ./gradlew lintDevDebug
 ./gradlew lintProductionDebug
+./gradlew lintInternalDebug
 
 # Limpiar compilaciones
 ./gradlew clean
 ```
+
+### Variante `internal` (pruebas internas de Google Play)
+
+La variante `internal` usa el **package ID oficial**
+(`com.capri.assistant`), se identifica visualmente como
+**CAPRI Test Interno** y solo puede conectarse al **Worker Dev**, con
+configuración inyectada por **propiedades locales de Gradle** (jamás
+versionadas en Git; sin claves, tokens ni credenciales; sin firma
+release):
+
+```bash
+# En el gradle.properties LOCAL del equipo (o con -P…):
+#   capriDevWorkerEndpoint=https://capri-grok-bridge-dev.<sub>.workers.dev
+#   capriGcpProjectNumber=<número público de proyecto Google Cloud>
+./gradlew assembleInternalDebug
+```
+
+Sin esas propiedades la conexión queda **desactivada** (endpoint
+vacío y proyecto `0`). Incluso con propiedades, solo se acepta un
+endpoint HTTPS del entorno Dev (`*.workers.dev` del Worker
+`capri-grok-bridge-dev`): un endpoint de producción se rechaza y la
+app queda en el motor local. `dev` nunca accede a ningún Worker y
+`production` conserva sus valores por defecto desactivados.
 
 ### Obtener el APK desde GitHub Actions
 

@@ -12,6 +12,8 @@ android {
         // applicationId lo declara cada flavor (dimensión environment):
         //   dev        -> com.capri.assistant.dev  ("CAPRI Dev")
         //   production -> com.capri.assistant      ("CAPRI")
+        //   internal   -> com.capri.assistant      ("CAPRI Test Interno")
+        //                (pruebas internas de Play, Etapa 9.8A)
         minSdk = 31
         // targetSdk alineado con compileSdk (requisito de Play Store
         // desde 2024). La app no usa APIs afectadas por los cambios
@@ -27,13 +29,48 @@ android {
     // DESACTIVADA: los valores de conexión se inyectan por variante
     // como BuildConfig y en el repositorio permanecen SIEMPRE
     // vacíos (sin endpoints, tokens, claves ni secretos).
+    //
+    // ETAPA 9.8A — variante `internal` para pruebas internas de
+    // Google Play: package ID oficial (`com.capri.assistant`),
+    // etiqueta identificativa (`CAPRI Test Interno`) y conexión
+    // EXCLUSIVAMENTE al Worker Dev, con valores inyectados por
+    // propiedades LOCALES de Gradle (jamás versionadas en Git):
+    //
+    //   -PcapriDevWorkerEndpoint=https://…  URL del Worker Dev
+    //   -PcapriGcpProjectNumber=123456789   proyecto Google Cloud
+    //
+    // o en el `gradle.properties` LOCAL del equipo (no el del
+    // repositorio). Por defecto: endpoint VACÍO y proyecto 0 →
+    // conexión DESACTIVADA. Sin claves privadas, tokens ni
+    // credenciales; sin firma release ni credenciales de
+    // publicación. La regla que decide si puede construirse el
+    // cliente externo vive en `CapriAiConfig.canBuildExternalClient`
+    // (internal exige endpoint HTTPS del entorno Dev y proyecto > 0;
+    // Dev y Production quedan como hasta ahora).
     flavorDimensions += "environment"
+
+    // Valores LOCALES de configuración (Etapa 9.8A). Lectura
+    // tolerante: todo valor ausente o inválido cae al valor por
+    // defecto DESACTIVADO (vacío / 0). Nunca se escriben en Git.
+    val capriDevWorkerEndpoint: String =
+        (project.findProperty("capriDevWorkerEndpoint") as String?)?.trim().orEmpty()
+    val capriGcpProjectNumber: Long =
+        (project.findProperty("capriGcpProjectNumber") as String?)?.toLongOrNull() ?: 0L
+    // El endpoint se inserta como literal de cadena de BuildConfig:
+    // se escapan comillas y barras para que un valor local hostil no
+    // pueda romper ni inyectar código en la compilación.
+    val capriDevEndpointLiteral: String =
+        "\"" + capriDevWorkerEndpoint.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
     productFlavors {
         create("dev") {
             dimension = "environment"
             applicationId = "com.capri.assistant.dev"
-            resValue("string", "app_name", "CAPRI Dev")
+            // La MISMA etiqueta en resValue (APK) y BuildConfig
+            // (pruebas): CI verifica con aapt que coinciden.
+            val appLabel = "CAPRI Dev"
+            resValue("string", "app_name", appLabel)
+            buildConfigField("String", "APP_LABEL", "\"" + appLabel + "\"")
             buildConfigField("String", "CAPRI_ENDPOINT", "\"\"")
             // Número de proyecto de Google Cloud para Play
             // Integrity (Etapa 9.7). PROPIEDAD PÚBLICA de
@@ -46,9 +83,25 @@ android {
         create("production") {
             dimension = "environment"
             applicationId = "com.capri.assistant"
-            resValue("string", "app_name", "CAPRI")
+            val appLabel = "CAPRI"
+            resValue("string", "app_name", appLabel)
+            buildConfigField("String", "APP_LABEL", "\"" + appLabel + "\"")
             buildConfigField("String", "CAPRI_ENDPOINT", "\"\"")
             buildConfigField("long", "CAPRI_GCP_PROJECT_NUMBER", "0L")
+        }
+        create("internal") {
+            dimension = "environment"
+            // Package ID OFICIAL: el mismo que producción. El Worker
+            // solo verifica `com.capri.assistant` (sin paquetes
+            // alternativos), y esta variante existe precisamente
+            // para probar Play Integrity con el paquete real.
+            applicationId = "com.capri.assistant"
+            val appLabel = "CAPRI Test Interno"
+            resValue("string", "app_name", appLabel)
+            buildConfigField("String", "APP_LABEL", "\"" + appLabel + "\"")
+            // Configuración LOCAL (por defecto desactivada):
+            buildConfigField("String", "CAPRI_ENDPOINT", capriDevEndpointLiteral)
+            buildConfigField("long", "CAPRI_GCP_PROJECT_NUMBER", "${capriGcpProjectNumber}L")
         }
     }
 

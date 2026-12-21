@@ -47,15 +47,20 @@ jobs:
       - name: Limpiar
         run: ./gradlew clean --no-daemon
 
-      # Etapa 9.5 — variantes Dev y Production (dimensión
-      # environment). Cada variante ejecuta la suite completa de
-      # pruebas (motor local, consentimiento, cancelación,
-      # concurrencia y contrato) con su BuildConfig real.
+      # Etapa 9.5 — variantes Dev y Production; Etapa 9.8A — variante
+      # Internal (pruebas internas de Play). Cada variante ejecuta la
+      # suite completa de pruebas (motor local, consentimiento,
+      # cancelación, concurrencia, contrato y Play Integrity) con su
+      # BuildConfig real. Internal corre SIN propiedades locales de
+      # Gradle: su configuración queda desactivada en CI.
       - name: Pruebas unitarias (Dev)
         run: ./gradlew testDevDebugUnitTest --no-daemon --stacktrace
 
       - name: Pruebas unitarias (Production)
         run: ./gradlew testProductionDebugUnitTest --no-daemon --stacktrace
+
+      - name: Pruebas unitarias (Internal)
+        run: ./gradlew testInternalDebugUnitTest --no-daemon --stacktrace
 
       - name: Lint (Dev)
         run: ./gradlew lintDevDebug --no-daemon --stacktrace
@@ -63,26 +68,38 @@ jobs:
       - name: Lint (Production)
         run: ./gradlew lintProductionDebug --no-daemon --stacktrace
 
-      # Production debug se compila ÚNICAMENTE para validación; no
-      # se distribuye como versión de producción (sin firma release).
+      - name: Lint (Internal)
+        run: ./gradlew lintInternalDebug --no-daemon --stacktrace
+
+      # Production e Internal debug se compilan ÚNICAMENTE para
+      # validación; no se distribuyen (sin firma release ni
+      # credenciales de publicación).
       - name: Compilar APK de depuración (Dev)
         run: ./gradlew assembleDevDebug --no-daemon --stacktrace
 
       - name: Compilar APK de depuración (Production)
         run: ./gradlew assembleProductionDebug --no-daemon --stacktrace
 
+      - name: Compilar APK de depuración (Internal)
+        run: ./gradlew assembleInternalDebug --no-daemon --stacktrace
+
       - name: Verificar variantes (identificadores y etiquetas)
         run: |
           AAPT="$ANDROID_HOME/build-tools/34.0.0/aapt"
           DEV_APK=app/build/outputs/apk/dev/debug/app-dev-debug.apk
           PROD_APK=app/build/outputs/apk/production/debug/app-production-debug.apk
+          INT_APK=app/build/outputs/apk/internal/debug/app-internal-debug.apk
           "$AAPT" dump badging "$DEV_APK" | grep -F "package: name='com.capri.assistant.dev'"
           "$AAPT" dump badging "$DEV_APK" | grep -F "application-label:'CAPRI Dev'"
           "$AAPT" dump badging "$PROD_APK" | grep -F "package: name='com.capri.assistant'"
           "$AAPT" dump badging "$PROD_APK" | grep -F "application-label:'CAPRI'"
+          "$AAPT" dump badging "$INT_APK" | grep -F "package: name='com.capri.assistant'"
+          "$AAPT" dump badging "$INT_APK" | grep -F "application-label:'CAPRI Test Interno'"
 
       # Único artefacto APK distribuible: el de la variante Dev
-      # (pruebas). El APK de Production NO se publica.
+      # (pruebas). El APK de Production NO se publica. El APK de
+      # Internal (pruebas internas de Play) TAMPOCO se publica aquí:
+      # su distribución es un paso manual autorizado, fuera de CI.
       - name: Publicar el APK
         uses: actions/upload-artifact@v7
         with:
