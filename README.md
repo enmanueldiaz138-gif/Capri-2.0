@@ -62,7 +62,9 @@ versionadas en Git; sin claves, tokens ni credenciales; sin firma
 release):
 
 ```bash
-# En el gradle.properties LOCAL del equipo (o con -P…):
+# Configure estas propiedades en ~/.gradle/gradle.properties (el del
+# usuario): NUNCA en un gradle.properties versionado dentro del
+# repositorio.
 #   capriDevWorkerEndpoint=https://capri-grok-bridge-dev.<sub>.workers.dev
 #   capriGcpProjectNumber=<número público de proyecto Google Cloud>
 ./gradlew assembleInternalDebug

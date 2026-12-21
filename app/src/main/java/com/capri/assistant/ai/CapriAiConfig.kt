@@ -112,9 +112,10 @@ object CapriAiConfig {
      * Solo se acepta la forma HTTPS del Worker Dev desplegado con
      * `wrangler.dev.toml` (`name = "capri-grok-bridge-dev"`), es
      * decir `https://capri-grok-bridge-dev.<subdominio>.workers.dev`
-     * (con o sin barra final). Cualquier otra cosa se rechaza:
-     * vacío, `http://`, esquemas desconocidos, credenciales en la
-     * URL, puertos no estándar, el Worker de producción
+     * (con o sin barra final, y sin ninguna ruta adicional). Cualquier
+     * otra cosa se rechaza: vacío, `http://`, esquemas desconocidos,
+     * credenciales en la URL, puertos no estándar, rutas adicionales
+     * (solo se admite la ruta vacía o `/`), el Worker de producción
      * (`capri-grok-bridge-prod`) y dominios ajenos a `workers.dev`.
      * Así `internal` jamás puede apuntar a producción por una
      * configuración local accidental.
@@ -131,7 +132,11 @@ object CapriAiConfig {
         val host = uri.host?.lowercase() ?: return false
         if (!HOST_WORKER_DEV.matches(host)) return false
         // Sin consulta ni fragmento: la URL es solo el origen.
-        return uri.query == null && uri.fragment == null
+        if (uri.query != null || uri.fragment != null) return false
+        // Ruta estricta: únicamente vacía o "/". Cualquier ruta
+        // adicional invalida el endpoint.
+        val ruta = uri.rawPath ?: ""
+        return ruta.isEmpty() || ruta == "/"
     }
 
     /** Forma exacta del Worker Dev en `*.workers.dev` (Cloudflare). */

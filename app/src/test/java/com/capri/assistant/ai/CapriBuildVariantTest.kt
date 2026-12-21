@@ -197,6 +197,33 @@ class CapriBuildVariantTest {
     }
 
     @Test
+    fun internalRechazaRutasAdicionalesEnElEndpoint() {
+        val endpointDev = "https://capri-grok-bridge-dev.cuenta.workers.dev"
+        // Únicamente la ruta vacía o "/" son válidas:
+        assertTrue(CapriAiConfig.esEndpointWorkerDev(endpointDev))
+        assertTrue(CapriAiConfig.esEndpointWorkerDev("$endpointDev/"))
+        val rutasInvalidas = listOf(
+            "/ruta-adicional",
+            "/ruta-adicional/",
+            "/api/v1/chat"
+        )
+        for (ruta in rutasInvalidas) {
+            assertFalse(
+                "Debía rechazar la ruta adicional: <$ruta>",
+                CapriAiConfig.esEndpointWorkerDev(endpointDev + ruta)
+            )
+            assertFalse(
+                "Debía rechazar la ruta adicional: <$ruta>",
+                CapriAiConfig.canBuildExternalClient(
+                    flavor = "internal",
+                    projectNumber = 42L,
+                    endpoint = endpointDev + ruta
+                )
+            )
+        }
+    }
+
+    @Test
     fun numeroDeProyectoInvalidoOAusenteDesactivaInternal() {
         val endpointDev = "https://capri-grok-bridge-dev.cuenta.workers.dev"
         assertFalse(
