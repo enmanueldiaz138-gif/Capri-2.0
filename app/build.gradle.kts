@@ -5,8 +5,10 @@ plugins {
 
 android {
     namespace = "com.capri.assistant"
-    compileSdk = 34
-    buildToolsVersion = "34.0.0"
+    // Etapa 9.8B: API 36 (Android 16), objetivo exigido a las apps
+    // nuevas de Google Play.
+    compileSdk = 36
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         // applicationId lo declara cada flavor (dimensión environment):
@@ -16,12 +18,15 @@ android {
         //                (pruebas internas de Play, Etapa 9.8A)
         minSdk = 31
         // targetSdk alineado con compileSdk (requisito de Play Store
-        // desde 2024). La app no usa APIs afectadas por los cambios
-        // de comportamiento de targetSdk 32-34 (sin receivers, sin
-        // servicios, sin acceso a archivos ni Bluetooth).
-        targetSdk = 34
-        versionCode = 2
-        versionName = "2.0-etapa2"
+        // para apps nuevas). La app no usa APIs afectadas por los
+        // cambios de comportamiento de targetSdk 32-36 (sin
+        // receivers, sin servicios, sin acceso a archivos ni
+        // Bluetooth).
+        targetSdk = 36
+        // Etapa 9.8B: versionado único por paquete (compartido con
+        // el futuro producción): cada subida a Play lo incrementa.
+        versionCode = 3
+        versionName = "2.0-9.8b"
     }
 
     // ETAPA 9.5 — variantes Dev / Production. Ambas compilan el
@@ -105,6 +110,47 @@ android {
         }
     }
 
+    // ETAPA 9.8B — firma EXCLUSIVA de internalRelease (AAB para el
+    // track interno de Google Play). La clave de subida vive FUERA
+    // del repositorio y solo se inyecta como propiedades EXTERNAS de
+    // Gradle (p. ej. en ~/.gradle/gradle.properties del usuario):
+    //
+    //   capriUploadKeystore=/ruta/absoluta/capri-upload.jks
+    //   capriUploadStorePassword=…
+    //   capriUploadKeyAlias=capri-upload
+    //   capriUploadKeyPassword=…
+    //
+    // Sin esas propiedades el bundle queda SIN FIRMAR (estado de CI,
+    // que valida sin claves reales). Nunca en Git.
+    val capriUploadKeystore: String =
+        (project.findProperty("capriUploadKeystore") as String?)?.trim().orEmpty()
+    val capriUploadStorePassword: String =
+        (project.findProperty("capriUploadStorePassword") as String?).orEmpty()
+    val capriUploadKeyAlias: String =
+        (project.findProperty("capriUploadKeyAlias") as String?).orEmpty()
+    val capriUploadKeyPassword: String =
+        (project.findProperty("capriUploadKeyPassword") as String?).orEmpty()
+
+    signingConfigs {
+        if (capriUploadKeystore.isNotEmpty()) {
+            create("capriUpload") {
+                storeFile = rootProject.file(capriUploadKeystore)
+                storePassword = capriUploadStorePassword
+                keyAlias = capriUploadKeyAlias
+                keyPassword = capriUploadKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Firma real SOLO con propiedades externas (local).
+            if (capriUploadKeystore.isNotEmpty()) {
+                signingConfig = signingConfigs.getByName("capriUpload")
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -126,6 +172,18 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+// ETAPA 9.8B — deshabilitación ESTRUCTURAL de las variantes release
+// de dev y production: solo `internalRelease` puede generar un
+// bundle (AAB). Sin esta regla no existe ninguna orden que pueda
+// empaquetar o firmar dev/production como release.
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variantBuilder ->
+        if (variantBuilder.name != "internalRelease") {
+            variantBuilder.enable = false
         }
     }
 }

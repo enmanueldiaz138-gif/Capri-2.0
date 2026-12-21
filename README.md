@@ -77,6 +77,58 @@ endpoint HTTPS del entorno Dev (`*.workers.dev` del Worker
 app queda en el motor local. `dev` nunca accede a ningún Worker y
 `production` conserva sus valores por defecto desactivados.
 
+### AAB de `internal` para Google Play (Etapa 9.8B)
+
+La variante `internal` puede generar un **Android App Bundle** para
+el track interno de Google Play:
+
+```bash
+./gradlew :app:bundleInternalRelease
+# → app/build/outputs/bundle/internalRelease/app-internal-release.aab
+```
+
+Solo `internalRelease` existe como variante release: `devRelease` y
+`productionRelease` están **deshabilitadas estructuralmente** y no
+pueden generar ningún bundle.
+
+#### Firma local (clave de subida) y custodia
+
+1. **Genere la clave de subida usted mismo** — este repositorio y la
+   automatización **nunca generan ni almacenan claves**:
+   ```bash
+   keytool -genkeypair -v -keystore ~/keystores/capri-upload.jks \
+     -alias capri-upload -keyalg RSA -keysize 2048 -validity 10000
+   ```
+2. **Custodia**: guarde una copia de respaldo offline y en un gestor
+   de contraseñas. La pérdida de la clave de subida obliga a un
+   trámite de restablecimiento con Google. **Nunca** la suba a Git ni
+   a ningún sistema de CI.
+3. **Configure la firma en `~/.gradle/gradle.properties`** (el del
+   usuario; **nunca** en un `gradle.properties` versionado):
+   ```properties
+   capriUploadKeystore=/home/<usuario>/keystores/capri-upload.jks
+   capriUploadStorePassword=…
+   capriUploadKeyAlias=capri-upload
+   capriUploadKeyPassword=…
+   ```
+4. Con esas propiedades, `bundleInternalRelease` firma el AAB con la
+   clave de subida; **sin ellas el bundle queda sin firmar** (es el
+   estado de CI, que valida pero no contiene claves reales).
+
+El AAB resultante es **solo para pruebas internas de Play**. El
+`versionCode` se comparte con el futuro `production` (mismo package
+ID) y debe incrementarse en cada subida. **No promover** este AAB a
+producción.
+
+#### CI del AAB (manual)
+
+El workflow **Build internal AAB** se ejecuta solo con
+`workflow_dispatch`: compila `internalRelease` **sin claves**,
+comprueba que únicamente `internalRelease` puede generar bundle y
+valida paquete, etiqueta, versión, SDK, endpoint Dev y ausencia de
+credenciales (`scripts/validar-aab-internal.sh`). Publica solo el
+informe de pruebas: el AAB no se distribuye desde CI.
+
 ### Obtener el APK desde GitHub Actions
 
 Cada `push` a `main`, cada pull request y cada ejecución manual del workflow **Build debug APK** compila el proyecto, ejecuta las pruebas y el lint, y publica el APK como artefacto:

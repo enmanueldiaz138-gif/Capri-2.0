@@ -38,8 +38,8 @@ jobs:
       - name: Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Plataforma Android 34
-        run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
+      - name: Plataforma Android 36
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
 
       - name: Permisos del wrapper
         run: chmod +x gradlew
@@ -85,7 +85,7 @@ jobs:
 
       - name: Verificar variantes (identificadores y etiquetas)
         run: |
-          AAPT="$ANDROID_HOME/build-tools/34.0.0/aapt"
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
           DEV_APK=app/build/outputs/apk/dev/debug/app-dev-debug.apk
           PROD_APK=app/build/outputs/apk/production/debug/app-production-debug.apk
           INT_APK=app/build/outputs/apk/internal/debug/app-internal-debug.apk

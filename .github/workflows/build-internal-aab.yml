@@ -1,0 +1,115 @@
+# Etapa 9.8B — compila y valida el AAB `internalRelease` para el
+# track interno de Google Play. SOLO validación: este workflow NO
+# contiene claves reales (el bundle queda sin firmar), NO publica el
+# AAB como artefacto y NO sube nada a Google Play. La firma real se
+# hace únicamente en local con propiedades externas al repositorio.
+name: Build internal AAB
+
+# Permisos mínimos: solo lectura del repositorio. Ningún paso
+# escribe en GitHub ni necesita el token de escritura.
+permissions:
+  contents: read
+
+on:
+  # Únicamente ejecución manual: el AAB firmado nunca se genera de
+  # forma automática.
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v7
+
+      - name: Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Validar Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v6
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Plataforma Android 36
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Permisos del wrapper
+        run: chmod +x gradlew
+
+      - name: Limpiar
+        run: ./gradlew clean --no-daemon
+
+      # Suite completa con el BuildConfig REAL de internalRelease
+      # (sin propiedades externas: conexión desactivada).
+      - name: Pruebas unitarias (Internal release)
+        run: ./gradlew testInternalReleaseUnitTest --no-daemon --stacktrace
+
+      - name: Lint (Internal release)
+        run: ./gradlew lintInternalRelease --no-daemon --stacktrace
+
+      # Solo internalRelease puede generar bundle: devRelease y
+      # productionRelease están deshabilitadas estructuralmente.
+      - name: Verificar variantes release (solo internalRelease)
+        run: |
+          TAREAS=$(./gradlew :app:tasks --all --no-daemon)
+          echo "$TAREAS" | grep -F "bundleInternalRelease"
+          if echo "$TAREAS" | grep -F "bundleDevRelease"; then
+            echo "ERROR: bundleDevRelease no debería existir"; exit 1
+          fi
+          if echo "$TAREAS" | grep -F "bundleProductionRelease"; then
+            echo "ERROR: bundleProductionRelease no debería existir"; exit 1
+          fi
+          echo "OK: solo internalRelease puede generar bundle"
+
+      - name: Compilar AAB Internal (sin claves)
+        run: ./gradlew :app:bundleInternalRelease --no-daemon --stacktrace
+
+      - name: Descargar bundletool
+        run: curl -fsSL -o /tmp/bundletool.jar "https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar"
+
+      # Sin propiedades: endpoint vacío. Valida paquete, etiqueta,
+      # versión, SDK, ausencia de endpoints y de credenciales.
+      - name: Validar AAB (estructura, versión, SDK, sin credenciales)
+        run: |
+          chmod +x scripts/validar-aab-internal.sh
+          scripts/validar-aab-internal.sh \
+            app/build/outputs/bundle/internalRelease/app-internal-release.aab \
+            3 "2.0-9.8b"
+
+      # Segunda compilación con propiedades CENTINELA (endpoint Dev
+      # ficticio y proyecto 1): confirma que solo puede hornearse un
+      # endpoint del entorno Dev, nunca producción.
+      - name: Validar endpoint Dev (propiedades centinela)
+        run: |
+          ./gradlew :app:bundleInternalRelease --no-daemon --stacktrace \
+            -PcapriDevWorkerEndpoint=https://capri-grok-bridge-dev.ci-validacion.workers.dev \
+            -PcapriGcpProjectNumber=1
+          scripts/validar-aab-internal.sh \
+            app/build/outputs/bundle/internalRelease/app-internal-release.aab \
+            3 "2.0-9.8b" \
+            https://capri-grok-bridge-dev.ci-validacion.workers.dev
+
+      # Evidencia de que CI no contiene claves reales: el bundle no
+      # está firmado (sin archivos de firma en META-INF).
+      - name: Verificar que el AAB de CI está sin firmar
+        run: |
+          if unzip -l app/build/outputs/bundle/internalRelease/app-internal-release.aab | grep -E "META-INF/.*\.(RSA|DSA|EC)$"; then
+            echo "ERROR: el bundle de CI no debería estar firmado"; exit 1
+          fi
+          echo "OK: AAB sin firmar (CI no contiene claves reales)"
+
+      # El AAB NO se publica como artefacto: su distribución es un
+      # paso manual autorizado, fuera de CI.
+      - name: Publicar informe de pruebas
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-internal-aab
+          path: app/build/reports/tests
+          if-no-files-found: ignore
+          retention-days: 14

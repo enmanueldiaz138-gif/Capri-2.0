@@ -243,4 +243,12 @@ class CapriBuildVariantTest {
         assertEquals(0L, BuildConfig.CAPRI_GCP_PROJECT_NUMBER)
         assertFalse(CapriAiConfig.canBuildExternalClient())
     }
+
+    @Test
+    fun versionCodeYVersionNameDelBundle() {
+        // Etapa 9.8B: versionado único por paquete (compartido con
+        // el futuro producción). El bundle internalRelease usa 3.
+        assertEquals(3L, BuildConfig.VERSION_CODE.toLong())
+        assertEquals("2.0-9.8b", BuildConfig.VERSION_NAME)
+    }
 }
