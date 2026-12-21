@@ -35,14 +35,20 @@ android {
             applicationId = "com.capri.assistant.dev"
             resValue("string", "app_name", "CAPRI Dev")
             buildConfigField("String", "CAPRI_ENDPOINT", "\"\"")
-            buildConfigField("String", "CAPRI_APP_TOKEN", "\"\"")
+            // Número de proyecto de Google Cloud para Play
+            // Integrity (Etapa 9.7). PROPIEDAD PÚBLICA de
+            // compilación: 0 = SIN CONFIGURAR. Sin número de
+            // proyecto la conexión externa queda DESACTIVADA.
+            // NO es un secreto. APP_TOKEN fue eliminado: la
+            // autenticación es Play Integrity.
+            buildConfigField("long", "CAPRI_GCP_PROJECT_NUMBER", "0L")
         }
         create("production") {
             dimension = "environment"
             applicationId = "com.capri.assistant"
             resValue("string", "app_name", "CAPRI")
             buildConfigField("String", "CAPRI_ENDPOINT", "\"\"")
-            buildConfigField("String", "CAPRI_APP_TOKEN", "\"\"")
+            buildConfigField("long", "CAPRI_GCP_PROJECT_NUMBER", "0L")
         }
     }
 
@@ -80,6 +86,15 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
+
+    // Play Integrity Standard API (Etapa 9.7): biblioteca
+    // oficial de Google. El APK NUNCA contiene credenciales de
+    // Google: solo solicita tokens de integridad; la verificación
+    // la hace el Worker contra Google.
+    implementation("com.google.android.play:integrity:1.4.0")
+    // Tareas de Play Services (Tasks.await) que usa el proveedor
+    // de tokens de integridad.
+    implementation("com.google.android.gms:play-services-tasks:18.2.0")
 
     testImplementation("junit:junit:4.13.2")
 }

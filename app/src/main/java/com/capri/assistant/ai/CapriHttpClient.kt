@@ -45,18 +45,20 @@ import java.util.concurrent.atomic.AtomicInteger
  * LOCAL de Capri marcado como [CapriReplyOrigin.LOCAL_ENGINE],
  * nunca como respuesta del motor externo.
  *
- * SEGURIDAD — LIMITACIÓN DOCUMENTADA (para revisión):
- * la autenticación actual del Worker compara el secreto
- * `APP_TOKEN` con la cabecera `X-Capri-Token`. Un token incluido
- * en el APK NO es autenticación fuerte: cualquier persona puede
- * extraerlo del paquete. Sirve solo para cortar el abuso casual y
- * el tráfico no autorizado de baja sofisticación; no sustituye a
- * una identidad real. Solución propuesta (NO implementada aquí,
- * sujeta a revisión): emisión de credenciales por instalación
- * tras una verificación de integridad (p. ej. Play Integrity
- * attestada por el Worker), o un flujo de identidad del usuario,
- * combinado con la limitación de tasa ya presente en el Worker.
- * La clave de Grok (`GROK_API_KEY`) nunca aparece en la app.
+ * SEGURIDAD (Etapa 9.7): la autenticación es la verificación de
+ * Play Integrity de Google. Cada solicitud viaja con un token
+ * Standard Integrity en la cabecera `X-Capri-Integrity-Token`,
+ * comprometido con el hash SHA-256 del cuerpo EXACTO enviado; el
+ * Worker lo verifica contra Google (paquete oficial, licencia,
+ * integridad del dispositivo y hash coincidente) y solo entonces
+ * la acepta. APP_TOKEN/X-Capri-Token fueron ELIMINADOS. LIMITACIÓN
+ * DOCUMENTADA (para revisión): la verificación es estadística (lo
+ * que Google puede afirmar de la app y el dispositivo en el momento
+ * de la solicitud), no una identidad criptográfica por instalación;
+ * los dispositivos comprometidos pueden no obtener token y entonces
+ * la app continúa SOLO con el motor local. El APK no contiene
+ * credenciales de Google; la clave de Grok (`GROK_API_KEY`) nunca
+ * aparece en la app.
  *
  * PRIVACIDAD: esta clase no registra nada en logs (ni mensajes,
  * ni historial, ni contexto, ni respuestas, ni tokens). Las
@@ -64,7 +66,12 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class CapriHttpClient(
     endpoint: String,
-    private val appToken: String = "",
+    /**
+     * Fuente de tokens de Play Integrity (Etapa 9.7). Sin fuente o
+     * sin token, la solicitud NO se transmite (fail-closed) y el
+     * resultado es [AiResult.NetworkError].
+     */
+    private val integrity: CapriIntegrityTokenSource? = null,
     private val connectTimeoutMs: Int = 10_000,
     private val readTimeoutMs: Int = 30_000
 ) : CapriAiClient {
@@ -212,7 +219,14 @@ class CapriHttpClient(
             val consentTicket: Long? = sendGuard?.invoke()
             testHookAfterGuard?.invoke()
 
-            call = openCall(payload.size, consentTicket)
+            // Etapa 9.7: token Standard Integrity comprometido con el
+            // hash SHA-256 del cuerpo EXACTO que se enviará. Sin
+            // token (o sin fuente) la solicitud NO se transmite.
+            val integrityToken = integrity
+                ?.tokenFor(CapriIntegrity.requestHashOf(payload))
+                ?: return AiResult.NetworkError
+
+            call = openCall(payload.size, consentTicket, integrityToken)
             testHookAfterRegister?.invoke()
 
             checkNotCancelled(call, cancelsAtEntry)
@@ -307,7 +321,11 @@ class CapriHttpClient(
     // Internos
     // ---------------------------------------------------------------
 
-    private fun openCall(contentLength: Int, consentTicket: Long?): Call {
+    private fun openCall(
+        contentLength: Int,
+        consentTicket: Long?,
+        integrityToken: String
+    ): Call {
         val connection = target.openConnection() as HttpURLConnection
         connection.requestMethod = "POST"
         connection.doOutput = true
@@ -316,9 +334,7 @@ class CapriHttpClient(
         connection.readTimeout = readTimeoutMs
         connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
         connection.setRequestProperty("Accept", "application/json")
-        if (appToken.isNotEmpty()) {
-            connection.setRequestProperty("X-Capri-Token", appToken)
-        }
+        connection.setRequestProperty("X-Capri-Integrity-Token", integrityToken)
         connection.setFixedLengthStreamingMode(contentLength)
         val call = Call(connection, consentTicket)
         synchronized(coordinator.monitor) { activeCalls.add(call) }

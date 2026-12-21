@@ -16,7 +16,7 @@
  * lados, y la prueba detecta cualquier incompatibilidad real.
  *
  * USO:
- *   node handler-server.mjs <modo> [token] [grokTimeoutMs] [cuerpoRaw]
+ *   node handler-server.mjs <modo> [tokenEsperado] [grokTimeoutMs] [cuerpoRaw]
  *
  *   modos: ok | upstream-error | hang | empty | raw
  *   - ok:            Grok responde contenido válido ("saludos desde
@@ -35,9 +35,17 @@
 
 import http from 'node:http';
 import { handleRequest } from '../src/worker.js';
+import {
+  conGoogleSimulado,
+  payloadValido,
+  SERVICE_ACCOUNT_JSON,
+  AHORA_FIJO,
+  sha256Base64Url
+} from './integrity-helpers.mjs';
 
 const MODE = process.argv[2] ?? 'ok';
-const APP_TOKEN = process.argv[3] ?? 'token-de-prueba-no-real';
+// Token de integridad ESPERADO por el simulador de Google.
+const EXPECTED_TOKEN = process.argv[3] ?? 'token-de-prueba-no-real';
 const GROK_TIMEOUT_MS = process.argv[4] ?? '5000';
 const RAW_BODY = process.argv[5] ?? '{}';
 
@@ -46,7 +54,7 @@ const ENV = {
   GROK_API_URL: 'https://api.x.ai/v1/chat/completions',
   GROK_MODEL: 'grok-4.7',
   GROK_TIMEOUT_MS,
-  APP_TOKEN,
+  GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT_JSON,
   ALLOW_PERSONAL_CONTEXT: 'false'
 };
 
@@ -129,7 +137,15 @@ const server = http.createServer((req, res) => {
         body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body
       });
 
-      const response = await handleRequest(request, ENV, { fetch: stubGrokFetch });
+      const hash = await sha256Base64Url(body);
+      const response = await handleRequest(request, ENV, {
+        fetch: conGoogleSimulado(stubGrokFetch, {
+          payload: payloadValido({ requestDetails: { requestHash: hash } }),
+          // Como Google: un token distinto al esperado se rechaza.
+          tokenEsperado: EXPECTED_TOKEN
+        }),
+        now: () => AHORA_FIJO
+      });
       const responseBody = await response.text();
       const outHeaders = {};
       response.headers.forEach((value, name) => { outHeaders[name] = value; });

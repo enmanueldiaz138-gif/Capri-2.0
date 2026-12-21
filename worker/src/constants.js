@@ -55,6 +55,15 @@ export const MAX_BODY_BYTES = 131072;
 //   4xx/429/500                         → AiResult.HttpError(código)
 //   fallo de red app↔Worker             → AiResult.NetworkError
 //   timeout app↔Worker                  → AiResult.Timeout
+//
+// AUTENTICACIÓN (Etapa 9.7): Play Integrity sustituye a
+// APP_TOKEN/X-Capri-Token (eliminados). "unauthorized" (401) ahora
+// significa que la verificación de integridad RECHAZÓ la solicitud
+// (token ausente/manipulado/vencido, hash del cuerpo distinto,
+// paquete distinto, aplicación no reconocida sin licencia o
+// dispositivo sin integridad). "internal_error" (500) cubre la
+// ausencia de credenciales OAuth (GOOGLE_SERVICE_ACCOUNT_JSON) o un
+// error del intercambio OAuth: sin verificación no se acepta nada.
 
 export const ERROR_CODES = Object.freeze({
   BAD_REQUEST: 'bad_request',

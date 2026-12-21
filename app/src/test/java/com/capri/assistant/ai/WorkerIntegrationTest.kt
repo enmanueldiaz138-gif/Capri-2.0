@@ -79,7 +79,7 @@ class WorkerIntegrationTest {
     }
 
     private fun client(endpoint: String, token: String = TEST_TOKEN) =
-        CapriHttpClient(endpoint = endpoint, appToken = token)
+        CapriHttpClient(endpoint = endpoint, integrity = FakeIntegrity(token))
 
     private fun solicitud() = AiRequest(
         message = "hola",
@@ -96,7 +96,7 @@ class WorkerIntegrationTest {
             connection.connectTimeout = 5_000
             connection.readTimeout = 15_000
             connection.setRequestProperty("Content-Type", "application/json")
-            connection.setRequestProperty("X-Capri-Token", TEST_TOKEN)
+            connection.setRequestProperty("X-Capri-Integrity-Token", TEST_TOKEN)
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val stream =

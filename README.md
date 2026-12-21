@@ -145,15 +145,22 @@ UI → CapriChatViewModel → CapriCore → ConsentGatedClient
 ### Estado de esta integración
 
 - El Worker **no está desplegado en producción** y **no hay secretos
-  reales configurados** (ni `GROK_API_KEY` ni `APP_TOKEN`).
+  reales configurados** (ni `GROK_API_KEY` ni
+  `GOOGLE_SERVICE_ACCOUNT_JSON`).
 - **No existe comunicación real con Grok validada**: las pruebas de
   integración usan el manejador real del Worker y el cliente HTTP
   real de la app, con la frontera de xAI simulada. Una prueba
   simulada **no demuestra funcionamiento en producción**.
-- El `APP_TOKEN` embebido en el APK no es autenticación fuerte (puede
-  extraerse del paquete): sirve solo para cortar abuso casual. Las
-  mitigaciones propuestas (credenciales por instalación, Play
-  Integrity) están documentadas, no implementadas.
+- La verificación de Play Integrity (Etapa 9.7, implementada) es
+  **estadística** (lo que Google afirma de la app y el dispositivo),
+  no una identidad criptográfica por instalación; sustituyó al
+  antiguo `APP_TOKEN` embebido en el APK (extraíble), que fue
+  ELIMINADO. Si Google indica que el proveedor de tokens expiró, la
+  app lo descarta (cada fallo identifica al proveedor exacto que lo
+  produjo: un fallo tardío jamás descarta un proveedor nuevo),
+  prepara uno nuevo y reintenta la solicitud UNA sola vez; si la
+  recuperación falla, la app sigue con el motor local
+  (LOCAL_ENGINE), sin reintentos ilimitados.
 
 ---
 
@@ -192,14 +199,14 @@ Este es el eje del proyecto. Reglas verificadas por pruebas automáticas:
 cd worker && npm test
 ```
 
-- **Android (303 pruebas por variante; 26 clases):** consentimiento y privacidad, concurrencia
+- **Android (327 pruebas por variante; 29 clases):** consentimiento y privacidad, concurrencia
   y cancelación (carreras de revocación, STOP, sustitución de turnos),
   cliente HTTP (contrato, límites, errores, honestidad de origen),
   contratos del motor de inteligencia, y los módulos funcionales
   (`CapriValues`, `CapriLearning`, `CapriReasoning`,
   `CapriConversationAnalysis`, `CapriActivity`, núcleo…). Los informes
   quedan en `app/build/reports/tests/`.
-- **Worker (89 pruebas):** validación de solicitudes, límites,
+- **Worker (128 pruebas):** validación de solicitudes, límites,
   seguridad del token, privacidad del contexto, errores y contrato de
   respuesta.
 - **Integración app ↔ Worker (`WorkerIntegrationTest`):** usa el
@@ -229,8 +236,10 @@ xAI) **no demuestran funcionamiento en producción**.
   (locales y CI); no se han ejecutado en un dispositivo ni emulador
   Android real. Una prueba simulada no demuestra comportamiento en
   producción.
-- **`APP_TOKEN` en el APK**: no es autenticación fuerte (ver *Motor
-  externo*).
+- **Play Integrity es verificación estadística**, no identidad por
+  instalación; un dispositivo comprometido puede no obtener token y
+  quedarse solo con el motor local (ver *Motor externo* y
+  `worker/README.md`).
 
 ---
 

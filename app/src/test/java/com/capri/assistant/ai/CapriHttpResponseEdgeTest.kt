@@ -440,7 +440,11 @@ class CapriHttpResponseEdgeTest {
     }
 
     private fun client(server: RawHttpServer) =
-        CapriHttpClient("http://127.0.0.1:${server.port}", readTimeoutMs = 5_000)
+        CapriHttpClient(
+            "http://127.0.0.1:${server.port}",
+            integrity = FakeIntegrity(),
+            readTimeoutMs = 5_000
+        )
 
     // Escritura de respuestas HTTP crudas (control total).
 

@@ -2,6 +2,8 @@ package com.capri.assistant.ai
 
 import com.capri.assistant.BuildConfig
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -31,8 +33,41 @@ class CapriBuildVariantTest {
     @Test
     fun ningunaVarianteIncluyeCredenciales() {
         assertEquals("", BuildConfig.CAPRI_ENDPOINT)
-        assertEquals("", BuildConfig.CAPRI_APP_TOKEN)
+        assertEquals(0L, BuildConfig.CAPRI_GCP_PROJECT_NUMBER)
         assertEquals("", CapriAiConfig.ENDPOINT)
-        assertEquals("", CapriAiConfig.APP_TOKEN)
+        assertEquals(0L, CapriAiConfig.GCP_PROJECT_NUMBER)
+    }
+
+    // ---------------------------------------------------------------
+    // Regla Dev/Production de la conexión externa (Etapa 9.7)
+    // ---------------------------------------------------------------
+
+    @Test
+    fun devNuncaConstruyeClienteExterno() {
+        // Criterio Android 4: la variante Dev queda EXCLUSIVAMENTE
+        // en el motor local, incluso con valores forzados: la regla
+        // es dura, no depende de la configuración.
+        assertFalse(CapriAiConfig.canBuildExternalClient(flavor = "dev", projectNumber = 42L))
+        assertFalse(CapriAiConfig.canBuildExternalClient(flavor = "dev", projectNumber = 0L))
+    }
+
+    @Test
+    fun productionSinNumeroDeProyectoNoConstruyeClienteExterno() {
+        // Criterio Android 5: production SIN número de proyecto (0,
+        // el estado actual del repositorio) → conexión externa
+        // DESACTIVADA. Con proyecto configurado, production puede.
+        assertFalse(
+            CapriAiConfig.canBuildExternalClient(flavor = "production", projectNumber = 0L)
+        )
+        assertTrue(
+            CapriAiConfig.canBuildExternalClient(flavor = "production", projectNumber = 42L)
+        )
+    }
+
+    @Test
+    fun laConfiguracionActualDejaLaConexionExternaDesactivada() {
+        // Estado REAL de esta compilación (ambas variantes, sin
+        // proyecto ni endpoint): nunca cliente externo.
+        assertFalse(CapriAiConfig.canBuildExternalClient())
     }
 }
