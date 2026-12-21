@@ -27,11 +27,14 @@ import {
   sha256Base64Url,
   PACKAGE_NAME
 } from '../src/integrity.js';
+import { verify as verifyJwt } from 'node:crypto';
+
 import {
   fetchGoogleSimulado,
   payloadValido,
   SERVICE_ACCOUNT,
   SERVICE_ACCOUNT_JSON,
+  SERVICE_ACCOUNT_PUBLIC_KEY,
   AHORA_FIJO
 } from '../test-support/integrity-helpers.mjs';
 
@@ -371,4 +374,88 @@ test('Corrección 1: un token_uri oficial idéntico al fijado se acepta', async 
     })
   });
   assert.deepEqual(resultado, { ok: true });
+});
+
+// ── CORRECCIÓN FINAL: EXPIRACIÓN DEL JWT DE ASERCIÓN ───────────
+//
+// `iat` es 60 s anterior al reloj y `exp` 3540 s posterior: la
+// duración total (exp − iat) es EXACTAMENTE 3600 segundos. Nada
+// más de la autenticación cambia.
+
+function asercionDe(fetchImpl) {
+  const cuerpoOauth = String(fetchImpl.llamadas[0].init.body);
+  return new URLSearchParams(cuerpoOauth).get('assertion');
+}
+
+function claimsDe(assertion) {
+  return JSON.parse(Buffer.from(assertion.split('.')[1], 'base64url').toString('utf8'));
+}
+
+test('Corrección JWT: iat = ahora−60, exp = ahora+3540 y duración exacta de 3600 s', async () => {
+  const hash = await sha256Base64Url(CUERPO);
+  const fetchImpl = fetchGoogleSimulado({
+    payload: payloadValido({ requestDetails: { requestHash: hash } })
+  });
+
+  const resultado = await verificar({ fetchImpl });
+  assert.deepEqual(resultado, { ok: true });
+
+  const claims = claimsDe(asercionDe(fetchImpl));
+  const ahora = Math.floor(AHORA_FIJO / 1000);
+
+  assert.equal(claims.iat, ahora - 60, 'iat debe ser 60 s anterior al tiempo actual');
+  assert.equal(claims.exp, ahora + 3540, 'exp debe ser 3540 s posterior al tiempo actual');
+  assert.equal(claims.exp - claims.iat, 3600, 'la duración debe ser exactamente 3600 s');
+});
+
+test('Corrección JWT: la firma RS256 de la aserción sigue siendo válida', async () => {
+  const hash = await sha256Base64Url(CUERPO);
+  const fetchImpl = fetchGoogleSimulado({
+    payload: payloadValido({ requestDetails: { requestHash: hash } })
+  });
+  await verificar({ fetchImpl });
+
+  const assertion = asercionDe(fetchImpl);
+  const [cabecera, carga, firma] = assertion.split('.');
+  const valida = verifyJwt(
+    'RSA-SHA256',
+    Buffer.from(cabecera + '.' + carga, 'utf8'),
+    SERVICE_ACCOUNT_PUBLIC_KEY,
+    Buffer.from(firma, 'base64url')
+  );
+  assert.equal(valida, true);
+
+  // La firma cubre también los claims de tiempo (mismo JWT).
+  assert.deepEqual(Object.keys(claimsDe(assertion)).sort(),
+    ['aud', 'exp', 'iat', 'iss', 'scope']);
+});
+
+test('Corrección JWT: se conserva el endpoint OAuth oficial y sin redirecciones', async () => {
+  const hash = await sha256Base64Url(CUERPO);
+  const fetchImpl = fetchGoogleSimulado({
+    payload: payloadValido({ requestDetails: { requestHash: hash } })
+  });
+  await verificar({ fetchImpl });
+
+  assert.equal(fetchImpl.llamadas[0].url, 'https://oauth2.googleapis.com/token');
+  assert.equal(claimsDe(asercionDe(fetchImpl)).aud, 'https://oauth2.googleapis.com/token');
+  for (const llamada of fetchImpl.llamadas) {
+    assert.equal(llamada.init.redirect, 'error', 'ninguna llamada sigue redirecciones');
+  }
+});
+
+test('Corrección JWT: los errores siguen provocando fallo seguro (fail-closed)', async () => {
+  // Token rechazado por Google → 401.
+  const rechazado = await verificar({
+    fetchImpl: fetchGoogleSimulado({ decodeStatus: 401 })
+  });
+  assert.equal(rechazado.ok, false);
+  assert.equal(rechazado.status, 401);
+
+  // Credenciales ausentes → 500, sin llamadas.
+  const fetchImpl = fetchGoogleSimulado();
+  const sinCredenciales = await verificar({ env: {}, fetchImpl });
+  assert.equal(sinCredenciales.ok, false);
+  assert.equal(sinCredenciales.status, 500);
+  assert.equal(fetchImpl.llamadas.length, 0);
 });

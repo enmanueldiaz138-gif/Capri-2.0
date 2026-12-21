@@ -91,7 +91,7 @@ async function signedAssertion(serviceAccount, nowSeconds) {
     scope: SCOPE_PLAY_INTEGRITY,
     aud: OAUTH_TOKEN_ENDPOINT,
     iat: nowSeconds - 60,
-    exp: nowSeconds + 3600
+    exp: nowSeconds + 3540
   };
   const input =
     bytesToBase64Url(new TextEncoder().encode(JSON.stringify(header))) +

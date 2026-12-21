@@ -293,7 +293,7 @@ npm run validate:dev    # wrangler.dev.toml  (capri-grok-bridge-dev)
 npm run validate:prod   # wrangler.prod.toml (capri-grok-bridge-prod)
 ```
 
-**110 pruebas** (ejecución real verificada) cubren: solicitudes
+**114 pruebas** (ejecución real verificada) cubren: solicitudes
 válidas (incluida la llamada correcta a Grok con `Authorization`),
 JSON malformado, campos fuera de contrato, límites de
 `message`/`history`/`context`, historial excesivo, respuestas
