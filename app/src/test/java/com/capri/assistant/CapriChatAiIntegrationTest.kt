@@ -369,9 +369,9 @@ class CapriChatAiIntegrationTest {
         // LOCAL_ENGINE.
         val opsRotas = object : OperacionesProveedor {
             override fun preparar(): Boolean = false
-            override fun descartar(): Boolean = true
+            override fun descartar(identidad: Any): Boolean = true
             override fun pedirToken(requestHash: String): IntentoToken =
-                IntentoToken.ProveedorInvalido
+                IntentoToken.ProveedorInvalido("agotado")
         }
         val fuente = PlayIntegrityTokenSource({ RecuperacionProveedor(opsRotas) })
         assertNull(fuente.tokenFor("hash-cualquiera"))

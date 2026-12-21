@@ -156,9 +156,11 @@ UI → CapriChatViewModel → CapriCore → ConsentGatedClient
   no una identidad criptográfica por instalación; sustituyó al
   antiguo `APP_TOKEN` embebido en el APK (extraíble), que fue
   ELIMINADO. Si Google indica que el proveedor de tokens expiró, la
-  app lo descarta, prepara uno nuevo y reintenta la solicitud UNA
-  sola vez; si la recuperación falla, la app sigue con el motor
-  local (LOCAL_ENGINE), sin reintentos ilimitados.
+  app lo descarta (cada fallo identifica al proveedor exacto que lo
+  produjo: un fallo tardío jamás descarta un proveedor nuevo),
+  prepara uno nuevo y reintenta la solicitud UNA sola vez; si la
+  recuperación falla, la app sigue con el motor local
+  (LOCAL_ENGINE), sin reintentos ilimitados.
 
 ---
 

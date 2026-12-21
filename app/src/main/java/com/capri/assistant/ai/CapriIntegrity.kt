@@ -66,14 +66,17 @@ object CapriIntegrity {
  * Resultado de un intento de solicitud de token:
  *  - [Ok]: token obtenido;
  *  - [ProveedorInvalido]: Google indicó que el proveedor preparado ya
- *    no sirve (expiró): el proveedor quedó marcado para descartar y
- *    procede la recuperación controlada;
+ *    no sirve (expiró). [identidad] asocia el fallo con el proveedor
+ *    EXACTO que lo produjo (identidad opaca de la implementación
+ *    real), de modo que solo ese proveedor puede descartarse y un
+ *    fallo tardío de una generación anterior jamás afecta al
+ *    proveedor vigente;
  *  - [Error]: cualquier otro fallo (red, tiempo de espera, veredicto
  *    vacío…): NO procede recuperación ni reintentos.
  */
 internal sealed class IntentoToken {
     data class Ok(val token: String) : IntentoToken()
-    object ProveedorInvalido : IntentoToken()
+    data class ProveedorInvalido(val identidad: Any) : IntentoToken()
     object Error : IntentoToken()
 }
 
@@ -87,13 +90,16 @@ internal interface OperacionesProveedor {
     fun preparar(): Boolean
 
     /**
-     * Descarta el proveedor que hizo fallar el último [pedirToken].
+     * Descarta el proveedor [identidad] que produjo un fallo
+     * [IntentoToken.ProveedorInvalido], SOLO si todavía es el
+     * proveedor vigente.
      *
      * @return `true` si ESTE llamador lo descartó (debe preparar un
-     * proveedor nuevo); `false` si otro hilo ya lo descartó y el
-     * proveedor vigente ya es nuevo (no preparar de más).
+     * proveedor nuevo); `false` si ya no es el vigente — otro hilo lo
+     * reemplazó, o el fallo llega tarde de una generación anterior —
+     * y el proveedor actual no debe tocarse (ni prepararse de más).
      */
-    fun descartar(): Boolean
+    fun descartar(identidad: Any): Boolean
 
     /** Pide el token y clasifica el resultado en [IntentoToken]. */
     fun pedirToken(requestHash: String): IntentoToken
@@ -119,7 +125,8 @@ internal class RecuperacionProveedor(
         return try {
             when (val intento = ops.pedirToken(requestHash)) {
                 is IntentoToken.Ok -> intento.token
-                IntentoToken.ProveedorInvalido -> recuperarYReintentar(requestHash)
+                is IntentoToken.ProveedorInvalido ->
+                    recuperarYReintentar(requestHash, intento.identidad)
                 IntentoToken.Error -> null
             }
         } catch (_: Throwable) {
@@ -128,15 +135,17 @@ internal class RecuperacionProveedor(
     }
 
     /**
-     * Descarta → prepara → reintenta (una sola vez). La sección se
-     * serializa para que solicitudes concurrentes no provoquen
-     * preparaciones innecesarias; si otro hilo ya reemplazó el
-     * proveedor, se reintenta con el proveedor nuevo sin preparar
-     * de más.
+     * Descarta → prepara → reintenta (una sola vez). Cada
+     * recuperación porta la identidad del proveedor que falló: un
+     * fallo tardío de una generación anterior no puede retirar ni
+     * sustituir a un proveedor nuevo. La sección se serializa para
+     * que solicitudes concurrentes no provoquen preparaciones
+     * innecesarias; si otro hilo ya reemplazó el proveedor, se
+     * reintenta con el proveedor vigente sin preparar de más.
      */
-    private fun recuperarYReintentar(requestHash: String): String? {
+    private fun recuperarYReintentar(requestHash: String, identidadFallida: Any): String? {
         synchronized(this) {
-            if (ops.descartar() && !ops.preparar()) {
+            if (ops.descartar(identidadFallida) && !ops.preparar()) {
                 // Recuperación fallida: sin proveedor nuevo no hay
                 // reintento. Fail-closed → null → LOCAL_ENGINE.
                 return null
@@ -160,10 +169,12 @@ internal class RecuperacionProveedor(
  *
  * PROVEEDOR EXPIRADO: cuando Google indica que el proveedor
  * preparado ya no es válido (`INTEGRITY_TOKEN_PROVIDER_INVALID`),
- * [pedirToken] lo marca y [descartar] lo retira de forma precisa
- * (solo si sigue siendo el vigente), de modo que [preparar] instale
- * un proveedor nuevo sin preparaciones duplicadas aunque haya
- * solicitudes concurrentes.
+ * [pedirToken] asocia el fallo con la IDENTIDAD del proveedor que
+ * lo produjo y [descartar] retira únicamente esa instancia, y solo
+ * si sigue siendo la vigente: un fallo tardío de una generación
+ * anterior jamás puede sobrescribir ni retirar a un proveedor nuevo.
+ * Con eso [preparar] instala un proveedor nuevo sin preparaciones
+ * duplicadas aunque haya solicitudes concurrentes.
  */
 internal class PlayIntegrityChain(
     private val appContext: Context,
@@ -182,10 +193,6 @@ internal class PlayIntegrityChain(
     /** Proveedor preparado, SOLO en memoria (volátil de sesión). */
     @Volatile
     private var provider: StandardIntegrityManager.StandardIntegrityTokenProvider? = null
-
-    /** Proveedor que hizo fallar el último [pedirToken]. */
-    @Volatile
-    private var ultimoProveedorFallido: StandardIntegrityManager.StandardIntegrityTokenProvider? = null
 
     private val candado = Any()
 
@@ -213,14 +220,14 @@ internal class PlayIntegrityChain(
         }
     }
 
-    override fun descartar(): Boolean {
+    override fun descartar(identidad: Any): Boolean {
         synchronized(candado) {
-            val fallido = ultimoProveedorFallido
-            ultimoProveedorFallido = null
-            // Solo retira el proveedor que falló si AÚN es el
-            // vigente: si otro hilo ya lo reemplazó, el proveedor
-            // actual es nuevo y no se descarta (ni se prepara otro).
-            if (fallido != null && provider === fallido) {
+            // Solo retira el proveedor EXACTO que produjo el fallo,
+            // y solo si aún es el vigente. Un fallo tardío de una
+            // generación anterior (identidad != vigente) no toca
+            // nada: nunca se descarta un proveedor nuevo por un
+            // fallo antiguo.
+            if (provider != null && provider === identidad) {
                 provider = null
                 return true
             }
@@ -244,8 +251,10 @@ internal class PlayIntegrityChain(
             if (token.isNullOrBlank()) IntentoToken.Error else IntentoToken.Ok(token)
         } catch (e: Exception) {
             if (esProveedorInvalido(e)) {
-                synchronized(candado) { ultimoProveedorFallido = usado }
-                IntentoToken.ProveedorInvalido
+                // El fallo viaja asociado a la identidad del
+                // proveedor que lo produjo (nunca a un campo
+                // compartido sobrescribible).
+                IntentoToken.ProveedorInvalido(usado)
             } else {
                 IntentoToken.Error
             }
