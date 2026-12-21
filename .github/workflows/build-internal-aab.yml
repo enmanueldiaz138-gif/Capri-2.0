@@ -11,18 +11,10 @@ permissions:
   contents: read
 
 on:
-  # Ejecución manual: el AAB nunca se genera ni valida de forma
-  # automática en la rama principal.
+  # Únicamente ejecución manual: el AAB nunca se genera ni valida de
+  # forma automática. Tras la integración, workflow_dispatch ya está
+  # disponible porque el archivo existe en la rama principal.
   workflow_dispatch:
-  # Restricción de GitHub: un workflow nuevo no puede despacharse con
-  # workflow_dispatch hasta que su archivo exista en la rama por
-  # defecto (y esta etapa no modifica `main` ni abre PR). Este
-  # disparador, limitado a la rama de trabajo de esta etapa, es el
-  # vehículo de ejecución de la validación mientras la rama no se
-  # fusiona. Al fusionarse, procede eliminarlo y dejar solo
-  # workflow_dispatch.
-  push:
-    branches: [stage/9-8b-aab-internal]
 
 jobs:
   build:
