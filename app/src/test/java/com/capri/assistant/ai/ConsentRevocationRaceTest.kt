@@ -53,7 +53,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun revocacionAntesDeRegistrarLaConexionNoTransmiteNada() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         val gated = ConsentGatedClient(client)
         gated.grant()
 
@@ -89,7 +89,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun revocacionDuranteElRegistroDeLaConexionNoTransmiteNada() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         val gated = ConsentGatedClient(client)
         gated.grant()
 
@@ -124,7 +124,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun revocacionDuranteElEnvioCancelaSinFalsoExito() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         val gated = ConsentGatedClient(client)
         gated.grant()
 
@@ -163,7 +163,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun revocacionAntesDeAbrirElOutputStreamNoTransmiteElCuerpo() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         val gated = ConsentGatedClient(client)
         gated.grant()
 
@@ -207,7 +207,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun revocacionInmediatamenteAntesDeEscribirNoTransmiteElCuerpo() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         val gated = ConsentGatedClient(client)
         gated.grant()
 
@@ -249,7 +249,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun unaSolicitudNuevaDespuesDeRevocarSeBloquea() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         val gated = ConsentGatedClient(client)
         gated.grant()
         gated.revoke()
@@ -268,7 +268,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun trasRevocarNoSeTransmiteNingunaSolicitudNueva() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         val gated = ConsentGatedClient(client)
         gated.grant()
         gated.revoke()
@@ -290,7 +290,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun revocarDuranteLaVentanaResidualNoPublicaNada() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         var hiloRespuesta: Thread? = null
         val ejecutor = Executor { runnable ->
             val tarea = runnable as FutureTask<*>
@@ -336,7 +336,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun revocacionAntesDeAutorizarElInicioDeEscrituraNoEscribeElCuerpo() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         val gated = ConsentGatedClient(client)
         gated.grant()
 
@@ -383,7 +383,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun revocacionAntesDeAutorizarElInicioDeEscrituraNoPublicaNada() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         var hiloRespuesta: Thread? = null
         val ejecutor = Executor { runnable ->
             val tarea = runnable as FutureTask<*>
@@ -428,6 +428,7 @@ class ConsentRevocationRaceTest {
         // la JVM esperando una respuesta imposible.
         val client = CapriHttpClient(
             "http://127.0.0.1:${worker.port}",
+            integrity = FakeIntegrity(),
             readTimeoutMs = 500
         )
         val tareas = mutableListOf<FutureTask<*>>()
@@ -479,7 +480,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun revocacionConCancelacionIncompletaRechazaLaAutorizacionDeEscritura() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         val gated = ConsentGatedClient(client)
         gated.grant()
 
@@ -544,7 +545,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun revocacionConCancelacionIncompletaNoPublicaNada() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         var hiloRespuesta: Thread? = null
         val ejecutor = Executor { runnable ->
             val tarea = runnable as FutureTask<*>
@@ -610,7 +611,7 @@ class ConsentRevocationRaceTest {
         val worker = worker()
         repeat(10) {
             // --- Caso A: gana la revocación (cancelación incompleta) ---
-            val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+            val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
             val gated = ConsentGatedClient(client)
             gated.grant()
 
@@ -648,6 +649,7 @@ class ConsentRevocationRaceTest {
             // --- Caso B: gana la autorización; revocación posterior ---
             val clientB = CapriHttpClient(
                 "http://127.0.0.1:${worker.port}",
+                integrity = FakeIntegrity(),
                 readTimeoutMs = 250
             )
             val gatedB = ConsentGatedClient(clientB)
@@ -690,7 +692,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun revocacionYReconcesionNoRehabilitanLaSolicitudAntigua() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         val gated = ConsentGatedClient(client)
         gated.grant()
 
@@ -774,7 +776,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun revocacionYReconcesionNoPublicanRespuestasAntiguas() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         var hiloRespuesta: Thread? = null
         val ejecutor = Executor { runnable ->
             val tarea = runnable as FutureTask<*>
@@ -843,7 +845,7 @@ class ConsentRevocationRaceTest {
     fun revocarYConcederEnRepeticionMantieneLosBoletosInvalidos() {
         val worker = worker()
         repeat(10) {
-            val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+            val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
             val gated = ConsentGatedClient(client)
             gated.grant()
 
@@ -890,7 +892,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun stopDespuesDeValidarYAntesDelGateNoTransmiteElCuerpo() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         var hiloRespuesta: Thread? = null
         val ejecutor = Executor { runnable ->
             hiloRespuesta = Thread(runnable, "capri-reply").apply {
@@ -938,7 +940,7 @@ class ConsentRevocationRaceTest {
     fun stopEnLasDosVentanasEnRepeticionNuncaIniciaLaTransmision() {
         val worker = worker()
         repeat(20) { iteracion ->
-            val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+            val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
             var hiloRespuesta: Thread? = null
             val ejecutor = Executor { runnable ->
                 hiloRespuesta = Thread(runnable, "capri-reply").apply {
@@ -985,7 +987,7 @@ class ConsentRevocationRaceTest {
     @Test
     fun stopEntreInvalidacionYMarcaNoAutorizaElInicioDeEscritura() {
         val worker = worker()
-        val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
         var hiloRespuesta: Thread? = null
         val ejecutor = Executor { runnable ->
             hiloRespuesta = Thread(runnable, "capri-reply").apply {
@@ -1086,7 +1088,7 @@ class ConsentRevocationRaceTest {
     fun laCarreraInvalidacionMarcaEnRepeticionNuncaAutorizaLaEscritura() {
         val worker = worker()
         repeat(20) { iteracion ->
-            val client = CapriHttpClient("http://127.0.0.1:${worker.port}")
+            val client = CapriHttpClient("http://127.0.0.1:${worker.port}", integrity = FakeIntegrity())
             var hiloRespuesta: Thread? = null
             val ejecutor = Executor { runnable ->
                 hiloRespuesta = Thread(runnable, "capri-reply").apply {

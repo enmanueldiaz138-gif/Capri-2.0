@@ -9,18 +9,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { handleRequest } from '../src/worker.js';
+import { handleRequest as handleRequestReal } from '../src/worker.js';
 import {
   MAX_BODY_BYTES,
   MAX_REPLY_LENGTH
 } from '../src/constants.js';
+import {
+  conGoogleSimulado,
+  payloadValido,
+  SERVICE_ACCOUNT_JSON,
+  AHORA_FIJO,
+  sha256Base64Url
+} from '../test-support/integrity-helpers.mjs';
 
 const BASE_ENV = {
   GROK_API_KEY: 'sk-CLAVE-DE-PRUEBA-NO-REAL',
   GROK_API_URL: 'https://api.x.ai/v1/chat/completions',
   GROK_MODEL: 'grok-4.7',
   GROK_TIMEOUT_MS: '5000',
-  APP_TOKEN: 'token-de-prueba-no-real',
+  GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT_JSON,
   ALLOW_PERSONAL_CONTEXT: 'false'
 };
 
@@ -37,13 +44,33 @@ function post(body, { env = BASE_ENV, ip = nextIp(), headers = {} } = {}) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': ip, 'X-Capri-Token': BASE_ENV.APP_TOKEN,
+      'CF-Connecting-IP': ip, 'X-Capri-Integrity-Token': 'token-integridad-simulado',
       ...headers
     },
     body
   });
 
   return handleRequest(request, env, { fetch: fakeGrok.ok('hola desde grok') });
+}
+
+/**
+ * Envoltorio del manejo real: conserva la firma de cada prueba y
+ * solo inyecta (a) la simulación de Google para Play Integrity con
+ * el hash del cuerpo REAL de la solicitud y (b) un reloj fijo y
+ * determinista. La verificación que se ejecuta es la REAL
+ * (`src/integrity.js`): el envoltorio solo provee sus dependencias
+ * simuladas, tal como exige la especificación de la Etapa 9.7.
+ */
+async function handleRequest(request, env, deps = {}) {
+  const cuerpo = await request.clone().text();
+  const hash = await sha256Base64Url(cuerpo);
+  return handleRequestReal(request, env, {
+    ...deps,
+    fetch: conGoogleSimulado(deps.fetch ?? fakeGrok.ok('x'), {
+      payload: payloadValido({ requestDetails: { requestHash: hash } })
+    }),
+    now: () => AHORA_FIJO
+  });
 }
 
 const fakeGrok = {
@@ -110,7 +137,7 @@ test('la llamada a Grok lleva el mensaje, el historial y la clave', async () => 
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
     },
     body: JSON.stringify({
       message: 'actual',
@@ -141,7 +168,7 @@ test('método distinto de POST se rechaza con 405', async () => {
   for (const method of ['GET', 'PUT', 'DELETE', 'OPTIONS']) {
     const request = new Request('https://capri-bridge.test/', {
       method,
-      headers: { 'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN }
+      headers: { 'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado' }
     });
     const response = await handleRequest(request, BASE_ENV, {
       fetch: fakeGrok.ok('x')
@@ -160,7 +187,7 @@ test('Content-Type incorrecto se rechaza con 415', async () => {
     method: 'POST',
     headers: {
       'Content-Type': 'text/plain',
-      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
     },
     body: '{}'
   });
@@ -181,7 +208,7 @@ test('cuerpo excesivo se rechaza con 413 (por cabecera y por lectura)', async ()
     headers: {
       'Content-Type': 'application/json',
       'Content-Length': String(MAX_BODY_BYTES + 1),
-      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
     },
     body: '{}'
   });
@@ -195,7 +222,7 @@ test('cuerpo excesivo se rechaza con 413 (por cabecera y por lectura)', async ()
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
     },
     body: 'x'.repeat(MAX_BODY_BYTES + 100)
   });
@@ -230,7 +257,7 @@ test('JSON malformado y campos fuera de contrato se rechazan con 400', async () 
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+        'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
       },
       body: cuerpo
     });
@@ -256,7 +283,7 @@ test('respuesta vacía de Grok se rechaza con 502 empty_response', async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+        'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
       },
       body: JSON.stringify({ message: 'hola' })
     });
@@ -283,7 +310,7 @@ test('respuesta malformada de Grok se rechaza con 502 invalid_response', async (
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+        'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
       },
       body: JSON.stringify({ message: 'hola' })
     });
@@ -301,7 +328,7 @@ test(`respuesta de Grok por encima de ${MAX_REPLY_LENGTH} se RECHAZA con 502 res
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -320,7 +347,7 @@ test('error HTTP de Grok se traduce a 502 upstream_error sin detalles', async ()
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -342,7 +369,7 @@ test('fallo de conexión con Grok se traduce a 502 upstream_error', async () => 
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -365,7 +392,7 @@ test('timeout real de la llamada a Grok se traduce a 504 upstream_timeout', asyn
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -391,7 +418,7 @@ test('sin clave configurada: 500 internal_error genérico', async () => {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -418,7 +445,7 @@ test('el secreto nunca aparece en ninguna respuesta', async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+        'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
       },
       body: JSON.stringify({ message: 'hola' })
     });
@@ -471,7 +498,7 @@ test('no se almacena ninguna conversación entre solicitudes', async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+        'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
       },
       body: JSON.stringify({ message })
     });
@@ -501,7 +528,7 @@ test('el contexto personal no se envía a Grok sin consentimiento', async () => 
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
     },
     body: JSON.stringify({
       message: 'hola',
@@ -582,9 +609,13 @@ test('con ALLOWED_ORIGINS solo se refleja el origen exacto autorizado', async ()
   assert.equal(otro.headers.get('Access-Control-Allow-Origin'), null);
 });
 
-// ── ACCESO AL ENDPOINT (A-1) ───────────────────────────────────
+// ── ACCESO AL ENDPOINT: PLAY INTEGRITY (Etapa 9.7) ─────────────
+//
+// APP_TOKEN y X-Capri-Token fueron ELIMINADOS: la autenticación es
+// la verificación de Play Integrity (los 12 escenarios de la
+// verificación están en test/integrity.test.js).
 
-test('sin cabecera de token se rechaza con 401 unauthorized', async () => {
+test('sin cabecera de integridad se rechaza con 401 unauthorized', async () => {
 
   const request = new Request('https://capri-bridge.test/', {
     method: 'POST',
@@ -603,14 +634,14 @@ test('sin cabecera de token se rechaza con 401 unauthorized', async () => {
   assert.equal((await r.json()).error, 'unauthorized');
 });
 
-test('token incorrecto se rechaza con 401 unauthorized', async () => {
+test('el antiguo APP_TOKEN/X-Capri-Token ya no autentica nada', async () => {
 
   const request = new Request('https://capri-bridge.test/', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'CF-Connecting-IP': nextIp(),
-      'X-Capri-Token': 'token-falso'
+      'X-Capri-Token': 'token-de-prueba-no-real'
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -623,14 +654,41 @@ test('token incorrecto se rechaza con 401 unauthorized', async () => {
   assert.equal((await r.json()).error, 'unauthorized');
 });
 
-test('token correcto permite el paso (fail-closed solo si falta APP_TOKEN)', async () => {
+test('el token de integridad rechazado por Google se rechaza con 401', async () => {
+
+  const cuerpo = JSON.stringify({ message: 'hola' });
+  const hash = await sha256Base64Url(cuerpo);
 
   const request = new Request('https://capri-bridge.test/', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'CF-Connecting-IP': nextIp(),
-      'X-Capri-Token': BASE_ENV.APP_TOKEN
+      'X-Capri-Integrity-Token': 'token-manipulado-simulado'
+    },
+    body: cuerpo
+  });
+
+  const r = await handleRequestReal(request, BASE_ENV, {
+    fetch: conGoogleSimulado(fakeGrok.ok('x'), {
+      payload: payloadValido({ requestDetails: { requestHash: hash } }),
+      decodeStatus: 401
+    }),
+    now: () => AHORA_FIJO
+  });
+
+  assert.equal(r.status, 401);
+  assert.equal((await r.json()).error, 'unauthorized');
+});
+
+test('la integridad válida permite el paso', async () => {
+
+  const request = new Request('https://capri-bridge.test/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': nextIp(),
+      'X-Capri-Integrity-Token': 'token-integridad-simulado'
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -640,19 +698,22 @@ test('token correcto permite el paso (fail-closed solo si falta APP_TOKEN)', asy
   });
 
   assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.origin, 'grok');
+  assert.equal(body.reply, 'ok');
 });
 
-test('sin APP_TOKEN configurado el endpoint falla cerrado (500)', async () => {
+test('sin GOOGLE_SERVICE_ACCOUNT_JSON el endpoint falla cerrado (500)', async () => {
 
   const env = { ...BASE_ENV };
-  delete env.APP_TOKEN;
+  delete env.GOOGLE_SERVICE_ACCOUNT_JSON;
 
   const request = new Request('https://capri-bridge.test/', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'CF-Connecting-IP': nextIp(),
-      'X-Capri-Token': 'lo-que-sea'
+      'X-Capri-Integrity-Token': 'lo-que-sea'
     },
     body: JSON.stringify({ message: 'hola' })
   });
@@ -663,24 +724,34 @@ test('sin APP_TOKEN configurado el endpoint falla cerrado (500)', async () => {
   assert.equal((await r.json()).error, 'internal_error');
 });
 
-test('el token de acceso nunca aparece en las respuestas', async () => {
+test('las credenciales de Google y los tokens de acceso jamás aparecen en las respuestas', async () => {
 
-  const request = new Request('https://capri-bridge.test/', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp(),
-      'X-Capri-Token': BASE_ENV.APP_TOKEN
-    },
-    body: JSON.stringify({ message: 'hola' })
-  });
+  const escenarios = [
+    fakeGrok.httpError(500),
+    fakeGrok.raw('boom'),
+    fakeGrok.ok('ok')
+  ];
 
-  const r = await handleRequest(request, BASE_ENV, {
-    fetch: fakeGrok.httpError(500)
-  });
+  for (const fetchSimulado of escenarios) {
 
-  const texto = await r.text();
-  assert.ok(!texto.includes(BASE_ENV.APP_TOKEN));
+    const request = new Request('https://capri-bridge.test/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'CF-Connecting-IP': nextIp(),
+        'X-Capri-Integrity-Token': 'token-integridad-simulado'
+      },
+      body: JSON.stringify({ message: 'hola' })
+    });
+
+    const r = await handleRequest(request, BASE_ENV, { fetch: fetchSimulado });
+    const texto = await r.text();
+
+    assert.ok(!texto.includes('cuenta-simulada@prueba-invalida'));
+    assert.ok(!texto.includes('BEGIN PRIVATE KEY'));
+    assert.ok(!texto.includes('access-token-simulado'));
+    assert.ok(!texto.includes('token-integridad-simulado'));
+  }
 });
 
 // ── PRESUPUESTO DIARIO DE CONSUMO (A-1) ────────────────────────
@@ -696,7 +767,7 @@ test('el presupuesto diario agotado responde 429 budget_exhausted', async () => 
       headers: {
         'Content-Type': 'application/json',
         'CF-Connecting-IP': nextIp(),
-        'X-Capri-Token': BASE_ENV.APP_TOKEN
+        'X-Capri-Integrity-Token': 'token-integridad-simulado'
       },
       body: JSON.stringify({ message: 'hola' })
     });
@@ -727,7 +798,7 @@ test('A2-1: ni la sección personal ni lo posterior llegan al prompt de Grok', a
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'CF-Connecting-IP': nextIp(), 'X-Capri-Token': BASE_ENV.APP_TOKEN
+      'CF-Connecting-IP': nextIp(), 'X-Capri-Integrity-Token': 'token-integridad-simulado'
     },
     body: JSON.stringify({
       message: 'hola',

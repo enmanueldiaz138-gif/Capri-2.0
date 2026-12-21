@@ -318,7 +318,8 @@ class CapriChatAiIntegrationTest {
     @Test
     fun sinEndpointLaConexionQuedaDesactivadaYTodoEsLocal() {
         assertEquals("", CapriAiConfig.ENDPOINT)
-        assertEquals("", CapriAiConfig.APP_TOKEN)
+        assertEquals(0L, CapriAiConfig.GCP_PROJECT_NUMBER)
+        assertFalse(CapriAiConfig.canBuildExternalClient())
         // El placeholder nunca es una URL funcional real.
         assertTrue(CapriHttpClient.PLACEHOLDER_ENDPOINT.endsWith(".invalid"))
 

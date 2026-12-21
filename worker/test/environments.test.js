@@ -13,6 +13,13 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { handleRequest } from '../src/worker.js';
+import {
+  conGoogleSimulado,
+  payloadValido,
+  SERVICE_ACCOUNT_JSON,
+  AHORA_FIJO,
+  sha256Base64Url
+} from '../test-support/integrity-helpers.mjs';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const leer = (archivo) =>
@@ -116,7 +123,7 @@ test('los archivos versionados pertinentes del worker no contienen secretos', ()
   for (const archivo of CONFIGS) {
     const texto = leer(archivo);
     assert.ok(
-      !/^\s*(GROK_API_KEY|APP_TOKEN)\s*=/m.test(texto),
+      !/^\s*(GROK_API_KEY|GOOGLE_SERVICE_ACCOUNT_JSON)\s*=/m.test(texto),
       `regla 1 (credencial asignada) infringida en ${archivo}`
     );
   }
@@ -141,7 +148,7 @@ test('los archivos versionados pertinentes del worker no contienen secretos', ()
 });
 
 // ---------------------------------------------------------------
-// Fallo cerrado sin credenciales
+// Fallo cerrado sin credenciales (Etapa 9.7: Play Integrity)
 // ---------------------------------------------------------------
 
 const solicitar = (env) =>
@@ -154,41 +161,63 @@ const solicitar = (env) =>
     env
   );
 
-test('sin APP_TOKEN configurado el worker falla de forma cerrada', async () => {
+test('sin GOOGLE_SERVICE_ACCOUNT_JSON configurado el worker falla de forma cerrada', async () => {
   const respuesta = await solicitar({});
   assert.equal(respuesta.status, 500);
   const cuerpo = await respuesta.json();
   assert.equal(cuerpo.error, 'internal_error');
 });
 
-test('sin token valido en la solicitud el worker responde 401', async () => {
+test('sin token de integridad en la solicitud el worker responde 401', async () => {
+  const cuerpo = '{"message":"hola"}';
+  const hash = await sha256Base64Url(cuerpo);
+  // Google rechaza el token basura (dependencia simulada inyectada).
   const respuesta = await handleRequest(
     new Request('https://capri.test/', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Capri-Token': 'no-es-el-token'
+        'X-Capri-Integrity-Token': 'no-es-un-token-valido'
       },
-      body: '{"message":"hola"}'
+      body: cuerpo
     }),
-    { APP_TOKEN: 'token-de-prueba-del-test' }
+    { GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT_JSON },
+    {
+      fetch: conGoogleSimulado(
+        async () => new Response('no debe llegar aquí', { status: 500 }),
+        {
+          payload: payloadValido({ requestDetails: { requestHash: hash } }),
+          decodeStatus: 401
+        }
+      ),
+      now: () => AHORA_FIJO
+    }
   );
   assert.equal(respuesta.status, 401);
 });
 
-test('sin GROK_API_KEY el worker falla de forma cerrada tras autenticar', async () => {
+test('sin GROK_API_KEY el worker falla de forma cerrada tras verificar la integridad', async () => {
+  const cuerpo = '{"message":"hola"}';
+  const hash = await sha256Base64Url(cuerpo);
   const respuesta = await handleRequest(
     new Request('https://capri.test/', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Capri-Token': 'token-de-prueba-del-test'
+        'X-Capri-Integrity-Token': 'token-integridad-simulado'
       },
-      body: '{"message":"hola"}'
+      body: cuerpo
     }),
-    { APP_TOKEN: 'token-de-prueba-del-test' } // sin GROK_API_KEY
+    { GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT_JSON }, // sin GROK_API_KEY
+    {
+      fetch: conGoogleSimulado(
+        async () => new Response('no debe llegar aquí', { status: 500 }),
+        { payload: payloadValido({ requestDetails: { requestHash: hash } }) }
+      ),
+      now: () => AHORA_FIJO
+    }
   );
   assert.equal(respuesta.status, 500);
-  const cuerpo = await respuesta.json();
-  assert.equal(cuerpo.error, 'internal_error');
+  const respuestaJson = await respuesta.json();
+  assert.equal(respuestaJson.error, 'internal_error');
 });

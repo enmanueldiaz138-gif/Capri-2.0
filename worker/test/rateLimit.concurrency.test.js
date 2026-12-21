@@ -25,7 +25,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createRateLimiter, createRequestBudget } from '../src/rateLimit.js';
-import { handleRequest } from '../src/worker.js';
+import { handleRequest as handleRequestReal } from '../src/worker.js';
+import {
+  conGoogleSimulado,
+  payloadValido,
+  SERVICE_ACCOUNT_JSON,
+  AHORA_FIJO,
+  sha256Base64Url
+} from '../test-support/integrity-helpers.mjs';
 
 // ── Utilidades ─────────────────────────────────────────────────
 
@@ -34,7 +41,7 @@ const BASE_ENV = {
   GROK_API_URL: 'https://api.x.ai/v1/chat/completions',
   GROK_MODEL: 'grok-4.7',
   GROK_TIMEOUT_MS: '5000',
-  APP_TOKEN: 'token-de-prueba-no-real',
+  GOOGLE_SERVICE_ACCOUNT_JSON: SERVICE_ACCOUNT_JSON,
   ALLOW_PERSONAL_CONTEXT: 'false'
 };
 
@@ -59,7 +66,7 @@ function solicitudes(ip, veces) {
       headers: {
         'Content-Type': 'application/json',
         'CF-Connecting-IP': ip,
-        'X-Capri-Token': BASE_ENV.APP_TOKEN
+        'X-Capri-Integrity-Token': 'token-integridad-simulado'
       },
       body: JSON.stringify({ message: 'hola' })
     }
@@ -73,6 +80,24 @@ async function codigos(requests, { env = BASE_ENV, fetch = grokOk(), budget } = 
     requests.map((request) => handleRequest(request, env, deps)
       .then((response) => response.status))
   );
+}
+
+/** Hash del cuerpo de prueba (idéntico en todas las ráfagas). */
+const HASH_CUERPO = await sha256Base64Url(JSON.stringify({ message: 'hola' }));
+
+/**
+ * Envoltorio del manejo real: inyecta la simulación de Google para
+ * Play Integrity (con el hash del cuerpo real) y reloj fijo. La
+ * verificación ejecutada es la real (`src/integrity.js`).
+ */
+async function handleRequest(request, env, deps = {}) {
+  return handleRequestReal(request, env, {
+    ...deps,
+    fetch: conGoogleSimulado(deps.fetch, {
+      payload: payloadValido({ requestDetails: { requestHash: HASH_CUERPO } })
+    }),
+    now: () => AHORA_FIJO
+  });
 }
 
 function contar(codigos, status) {

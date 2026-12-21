@@ -63,8 +63,9 @@ cada uno con su propio archivo de configuración Wrangler:
   autosuficiente: ningún valor, nombre o secreto se hereda del otro
   entorno. No hay un `wrangler.toml` común; ejecutar wrangler sin
   `--config` falla en lugar de usar un entorno por error.
-- **Sin secretos en Git:** `GROK_API_KEY` y `APP_TOKEN` se definen
-  SOLO con `wrangler secret put`, por entorno
+- **Sin secretos en Git:** `GROK_API_KEY` y
+  `GOOGLE_SERVICE_ACCOUNT_JSON` (cuenta de servicio que verifica
+  Play Integrity) se definen SOLO con `wrangler secret put`, por entorno
   (`--config wrangler.dev.toml` / `--config wrangler.prod.toml`).
 - **Fail-closed conservado:** sin credenciales configuradas el
   Worker devuelve error genérico y no sirve (comportamiento probado
@@ -200,11 +201,13 @@ compatible con el consentimiento pendiente de M-3.
 
 - **Credenciales:** la clave de Grok SOLO existe como secreto del
   Worker (`GROK_API_KEY`, `npx wrangler secret put GROK_API_KEY`);
-  igual el token de acceso del endpoint (`APP_TOKEN`). Prohibido:
-  archivos del repositorio, APK, BuildConfig, GitHub Actions,
-  logs o mensajes de error. La clave viaja únicamente en la
-  cabecera `Authorization` hacia `api.x.ai` y **nunca** aparece
-  en respuestas (verificado por pruebas).
+  igual el JSON de la cuenta de servicio de Google que verifica
+  Play Integrity (`GOOGLE_SERVICE_ACCOUNT_JSON`, Etapa 9.7).
+  Prohibido: archivos del repositorio, APK, BuildConfig, GitHub
+  Actions, logs o mensajes de error. La clave viaja únicamente en
+  la cabecera `Authorization` hacia `api.x.ai` y **nunca** aparece
+  en respuestas (verificado por pruebas). APP_TOKEN/X-Capri-Token
+  fueron ELIMINADOS: no existe modo de autenticación débil.
 - **Sin almacenamiento:** el Worker es petición→respuesta. No hay
   KV, Durable Objects ni base de datos. El único estado interno
   son contadores de límite de uso por IP (sin datos de
@@ -235,7 +238,7 @@ documenta **honestamente** lo que cada una protege y lo que no:
 | Capa | Qué hace | Limitaciones (reales) |
 |---|---|---|
 | 0. No desplegado | El endpoint no existe públicamente hasta autorización | — |
-| 1. `X-Capri-Token` (secreto del Worker `APP_TOKEN`) | Rechaza (401) quien no presente el token de la app; comparación vía digest SHA-256; **fail-closed** si `APP_TOKEN` no está configurado (500) | **NO es autenticación fuerte**: el token irá en la app Android y puede extraerse de ella. Frena uso casual, escáneres y el uso directo de la URL; no frena a quien extraiga el token. Rotarlo exige actualizar la app |
+| 1. **Play Integrity** (cabecera `X-Capri-Integrity-Token`, verificada contra Google; Etapa 9.7) | Solo acepta solicitudes de la app oficial instalada (`PLAY_RECOGNIZED` + `LICENSED`) en dispositivo íntegro (`MEETS_DEVICE_INTEGRITY`), con hash SHA-256 del cuerpo exacto coincidente y marca temporal reciente; **fail-closed** sin credenciales (`GOOGLE_SERVICE_ACCOUNT_JSON` → 500) o sin verificación (401) | Verificación **estadística** de la app y el dispositivo a nivel de población, no identidad criptográfica por instalación; un dispositivo comprometido puede no obtener token (la app sigue solo con motor local); sustituye al antiguo `APP_TOKEN` (token embebido extraíble), que fue ELIMINADO |
 | 2. Rate limit por IP (30/min, en memoria) | Acota la tasa por cliente | Por aislante (no global); se reinicia al reciclar aislantes; detrás de NAT varias personas comparten cuota; IPs distribuidas lo eluden |
 | 3. Presupuesto diario de llamadas al motor (500/día por aislante, `DAILY_REQUEST_BUDGET`) | Acota el **coste** máximo de la API por aislante, incluso con IPs distribuidas | No es cuota global exacta: cada aislante cuenta por separado |
 | 4. Límites de tamaño y validación estricta | Imposibilita cuerpos o campos abusivos | (Ver §2) |
@@ -248,10 +251,11 @@ defecto) evita usos web no deseados, no sustituye al token.
 
 **Opciones futuras (no implementadas, con sus propios límites):**
 tokens por usuario con validación en servidor (requiere backend de
-identidad), *certificate pinning* en la app (etapa futura), o
-attestación de integridad (Play Integrity, con limitaciones
-propias). Cualquier promesa de "autenticación total" desde el APK
-sería falsa: un cliente distribuido siempre puede ser analizado.
+identidad) o *certificate pinning* en la app (etapa futura). La
+attestación de integridad (Play Integrity) ya está implementada
+(Etapa 9.7) con sus limitaciones documentadas arriba. Cualquier
+promesa de "autenticación total" desde el APK sería falsa: un
+cliente distribuido siempre puede ser analizado.
 
 ### Consentimiento (auditoría M-3, pendiente)
 
@@ -287,7 +291,7 @@ npm run validate:dev    # wrangler.dev.toml  (capri-grok-bridge-dev)
 npm run validate:prod   # wrangler.prod.toml (capri-grok-bridge-prod)
 ```
 
-**89 pruebas** (ejecución real verificada) cubren: solicitudes
+**107 pruebas** (ejecución real verificada) cubren: solicitudes
 válidas (incluida la llamada correcta a Grok con `Authorization`),
 JSON malformado, campos fuera de contrato, límites de
 `message`/`history`/`context`, historial excesivo, respuestas
@@ -296,9 +300,15 @@ Grok, timeout real, error 500 sin clave, **ausencia de
 filtraciones del secreto**, **ausencia de logs**, **ausencia de
 almacenamiento entre conversaciones**, el filtro de privacidad del
 contexto, el límite de solicitudes (429), la configuración de
-CORS y el **aislamiento de entornos** (nombres dev/prod,
+CORS, el **aislamiento de entornos** (nombres dev/prod,
 independencia de configuraciones, ausencia de secretos en los
-archivos versionados pertinentes y fallo cerrado sin credenciales).
+archivos versionados pertinentes y fallo cerrado sin credenciales),
+y los **12 escenarios de verificación de Play Integrity** (token
+válido/ausente/manipulado, hash del cuerpo incorrecto, paquete
+incorrecto, app no reconocida, licencia inválida, integridad de
+dispositivo insuficiente, token vencido o futuro, credenciales de
+Google ausentes, error de OAuth y error de Google al decodificar)
+con dependencias simuladas inyectadas (`test/integrity.test.js`).
 
 La validación Wrangler usa la versión **exacta** `wrangler@4.176.0`
 fijada en `devDependencies` y `package-lock.json` (reproducible):
@@ -329,10 +339,10 @@ npx wrangler login
 #    ENTORNO (nunca en archivos, shell con historial, repo ni CI)
 #    DEV:
 npx wrangler secret put GROK_API_KEY --config wrangler.dev.toml
-npx wrangler secret put APP_TOKEN --config wrangler.dev.toml
+npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON --config wrangler.dev.toml
 #    PRODUCTION:
 npx wrangler secret put GROK_API_KEY --config wrangler.prod.toml
-npx wrangler secret put APP_TOKEN --config wrangler.prod.toml
+npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON --config wrangler.prod.toml
 
 # 4. Endurecer la cuenta de xAI (límites reales de coste):
 #    - Límite de gasto / créditos en console.x.ai → Billing
@@ -362,15 +372,14 @@ npx wrangler secret put APP_TOKEN --config wrangler.prod.toml
 
 # 8. Verificación manual (sin exponer secretos)
 #    Sin token → debe devolver 401 unauthorized:
-curl -s -X POST "https://<tu-worker>.workers.dev/" \
-  -H "Content-Type: application/json" \
-  -d '{"message":"hola"}'
-#    Con token → {"reply":"...","model":"...","origin":"grok"} y
-#    COMPROBAR la cabecera x-zero-data-retention (paso 5):
+#    SIN token de integridad válido, el Worker responde 401: solo
+#    la app oficial genera tokens Play Integrity (Etapa 9.7). La
+#    comprobación funcional se hace desde la app; desde curl solo
+#    cabe verificar el rechazo (fail-closed):
 curl -s -i -X POST "https://<tu-worker>.workers.dev/" \
   -H "Content-Type: application/json" \
-  -H "X-Capri-Token: <APP_TOKEN>" \
-  -d '{"message":"responde solo: ok"}'
+  -d '{"message":"hola"}'
+#    → 401 {"error":"unauthorized"}
 # → {"reply":"ok","model":"...","origin":"grok"} + cabecera x-zero-data-retention: true|false
 
 # 9. Configuración adicional recomendada en el panel de

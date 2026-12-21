@@ -7,16 +7,23 @@
 # entorno: lo que no está escrito aquí, no existe para dev.
 #
 # SEGURIDAD: en este archivo NO hay secretos. Los secretos se
-# definen SOLO como secretos del Worker, por entorno:
+# definen SOLO como secretos del Worker, por entorno (Etapa 9.7:
+# la autenticación es Play Integrity; APP_TOKEN y X-Capri-Token
+# quedaron ELIMINADOS de producción):
 #
 #     npx wrangler secret put GROK_API_KEY --config wrangler.dev.toml
-#     npx wrangler secret put APP_TOKEN --config wrangler.dev.toml
+#     npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON --config wrangler.dev.toml
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON = JSON de la cuenta de servicio de
+# Google que verifica Play Integrity (aserción JWT RS256, alcance
+# playintegrity). Jamás en este archivo, en el repositorio ni en
+# el APK.
 #
 # Prohibido: poner claves o tokens en este archivo, en el
 # repositorio, en el APK, en BuildConfig o en GitHub Actions.
-# (APP_TOKEN viajará en la app en una etapa posterior: es un
-# obstáculo contra el uso abusivo de la URL, NO autenticación
-# fuerte — ver README §Protección del endpoint.)
+# (La app envía un token Standard Integrity por solicitud: la
+# verificación real la hace Google — ver README §Protección del
+# endpoint.)
 #
 # ESTADO: SIN DESPLEGAR. La separación de entornos no despliega
 # nada ni activa a Grok.

@@ -145,15 +145,17 @@ UI → CapriChatViewModel → CapriCore → ConsentGatedClient
 ### Estado de esta integración
 
 - El Worker **no está desplegado en producción** y **no hay secretos
-  reales configurados** (ni `GROK_API_KEY` ni `APP_TOKEN`).
+  reales configurados** (ni `GROK_API_KEY` ni
+  `GOOGLE_SERVICE_ACCOUNT_JSON`).
 - **No existe comunicación real con Grok validada**: las pruebas de
   integración usan el manejador real del Worker y el cliente HTTP
   real de la app, con la frontera de xAI simulada. Una prueba
   simulada **no demuestra funcionamiento en producción**.
-- El `APP_TOKEN` embebido en el APK no es autenticación fuerte (puede
-  extraerse del paquete): sirve solo para cortar abuso casual. Las
-  mitigaciones propuestas (credenciales por instalación, Play
-  Integrity) están documentadas, no implementadas.
+- La verificación de Play Integrity (Etapa 9.7, implementada) es
+  **estadística** (lo que Google afirma de la app y el dispositivo),
+  no una identidad criptográfica por instalación; sustituyó al
+  antiguo `APP_TOKEN` embebido en el APK (extraíble), que fue
+  ELIMINADO.
 
 ---
 
@@ -199,7 +201,7 @@ cd worker && npm test
   (`CapriValues`, `CapriLearning`, `CapriReasoning`,
   `CapriConversationAnalysis`, `CapriActivity`, núcleo…). Los informes
   quedan en `app/build/reports/tests/`.
-- **Worker (89 pruebas):** validación de solicitudes, límites,
+- **Worker (107 pruebas):** validación de solicitudes, límites,
   seguridad del token, privacidad del contexto, errores y contrato de
   respuesta.
 - **Integración app ↔ Worker (`WorkerIntegrationTest`):** usa el
@@ -229,8 +231,10 @@ xAI) **no demuestran funcionamiento en producción**.
   (locales y CI); no se han ejecutado en un dispositivo ni emulador
   Android real. Una prueba simulada no demuestra comportamiento en
   producción.
-- **`APP_TOKEN` en el APK**: no es autenticación fuerte (ver *Motor
-  externo*).
+- **Play Integrity es verificación estadística**, no identidad por
+  instalación; un dispositivo comprometido puede no obtener token y
+  quedarse solo con el motor local (ver *Motor externo* y
+  `worker/README.md`).
 
 ---
 

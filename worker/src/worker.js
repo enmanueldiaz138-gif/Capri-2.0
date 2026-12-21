@@ -30,6 +30,7 @@ import { validateRequest } from './validation.js';
 import { buildMessages } from './prompt.js';
 import { callGrok } from './grok.js';
 import { createRateLimiter, createRequestBudget } from './rateLimit.js';
+import { verifyIntegrityToken } from './integrity.js';
 
 const DEFAULT_RATE_LIMIT_PER_MINUTE = 30;
 
@@ -49,28 +50,6 @@ const rateLimiter = createRateLimiter({
 
 // Presupuesto diario de consumo del motor, por aislante.
 const defaultBudget = createRequestBudget({ now: () => Date.now() });
-
-/**
- * Comparación en tiempo aproximadamente constante de tokens,
- * vía digest SHA-256 (evita comparaciones que se cortan al
- * primer carácter distinto).
- */
-async function tokensMatch(provided, expected) {
-
-  const encoder = new TextEncoder();
-  const [a, b] = await Promise.all([
-    crypto.subtle.digest('SHA-256', encoder.encode(provided)),
-    crypto.subtle.digest('SHA-256', encoder.encode(expected))
-  ]);
-
-  const va = new Uint8Array(a);
-  const vb = new Uint8Array(b);
-  let diff = 0;
-  for (let i = 0; i < va.length; i += 1) {
-    diff |= va[i] ^ vb[i];
-  }
-  return diff === 0;
-}
 
 /**
  * Punto de entrada comprobable del Worker.
@@ -128,33 +107,6 @@ export async function handleRequest(request, env, deps = {}) {
     });
   }
 
-  // ── Acceso al endpoint (A-1, defensa por capas) ──────────────
-  //
-  // La cabecera X-Capri-Token debe coincidir con el secreto del
-  // Worker APP_TOKEN. Esto FRENAL abuso casual y el uso directo
-  // de la URL, pero NO es autenticación fuerte: un token incluido
-  // en la app puede extraerse de ella. Las capas restantes (rate
-  // limit, presupuesto diario, límites de gasto de xAI, WAF al
-  // desplegar) y sus limitaciones están documentadas en README.
-  //
-  // FAIL-CLOSED: sin APP_TOKEN configurado, el endpoint no sirve.
-  const expectedToken = env.APP_TOKEN;
-  const providedToken = request.headers.get('X-Capri-Token');
-
-  if (
-    typeof expectedToken !== 'string' ||
-    expectedToken.length === 0
-  ) {
-    return fail(500, ERROR_CODES.INTERNAL_ERROR);
-  }
-
-  if (
-    providedToken === null ||
-    !(await tokensMatch(providedToken, expectedToken))
-  ) {
-    return fail(401, ERROR_CODES.UNAUTHORIZED);
-  }
-
   // ── Content-Type: application/json ────────────────────────────
   const contentType = request.headers.get('Content-Type') ?? '';
   if (!contentType.toLowerCase().includes('application/json')) {
@@ -179,6 +131,25 @@ export async function handleRequest(request, env, deps = {}) {
   if (!parsed.ok) {
     // Solo el NOMBRE del campo infractor, nunca valores.
     return fail(400, ERROR_CODES.BAD_REQUEST, parsed.field);
+  }
+
+  // ── Verificación de integridad Play (Etapa 9.7) ──────────────
+  //
+  // La solicitud solo se acepta si Google verifica, con la Play
+  // Integrity Standard API, que proviene de la app oficial en un
+  // dispositivo íntegro, y si el hash del cuerpo recibido coincide
+  // con el comprometido en el token. FAIL-CLOSED: sin verificación
+  // no se acepta nada (módulo integrity.js). Veredictos no
+  // almacenados; APP_TOKEN/X-Capri-Token eliminados.
+  const veredicto = await verifyIntegrityToken({
+    token: request.headers.get('X-Capri-Integrity-Token'),
+    rawBody: rawText,
+    env,
+    now: deps.now ?? Date.now,
+    fetchImpl: doFetch
+  });
+  if (!veredicto.ok) {
+    return fail(veredicto.status, veredicto.code);
   }
 
   // ── Prompt (con filtro de privacidad del contexto) ────────────

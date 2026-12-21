@@ -12,6 +12,8 @@ import com.capri.assistant.ai.CapriAiClient
 import com.capri.assistant.ai.CapriAiConfig
 import com.capri.assistant.ai.CapriEngine
 import com.capri.assistant.ai.CapriHttpClient
+import com.capri.assistant.ai.CapriIntegrityTokenSource
+import com.capri.assistant.ai.PlayIntegrityTokenSource
 import com.capri.assistant.ai.CapriReplyOrigin
 import com.capri.assistant.ai.ConsentGatedClient
 import com.capri.assistant.ai.ExternalOutcome
@@ -99,7 +101,19 @@ class CapriChatViewModel(
      * hilo de fondo propio. Las pruebas pueden inyectar un
      * ejecutor directo para comportamiento determinista.
      */
-    executor: Executor? = null
+    executor: Executor? = null,
+    /**
+     * Fuente de tokens de Play Integrity (inyección explícita para
+     * pruebas). Por defecto se construye la real desde [appContext].
+     */
+    private val integrityOverride: CapriIntegrityTokenSource? = null,
+    /**
+     * Contexto de aplicación, inyectado de forma segura por la
+     * Activity para construir el proveedor real de integridad.
+     * Nunca se guarda más allá del proveedor de tokens (que vive
+     * solo en memoria). Null en pruebas.
+     */
+    private val appContext: android.content.Context? = null
 ) : ViewModel() {
 
     /**
@@ -561,11 +575,20 @@ class CapriChatViewModel(
      * conexión queda desactivada.
      */
     private fun buildConfiguredClient(): CapriAiClient? {
+        // Regla Etapa 9.7: SOLO production con número de proyecto
+        // configurado puede construir cliente externo. Dev (y
+        // production sin proyecto) quedan en motor local.
+        if (!CapriAiConfig.canBuildExternalClient()) return null
         val endpoint = CapriAiConfig.ENDPOINT.trim()
         if (endpoint.isEmpty()) return null
+        val integrity = integrityOverride
+            ?: appContext?.let {
+                PlayIntegrityTokenSource(it, CapriAiConfig.GCP_PROJECT_NUMBER)
+            }
+            ?: return null
         return CapriHttpClient(
             endpoint = endpoint,
-            appToken = CapriAiConfig.APP_TOKEN
+            integrity = integrity
         )
     }
 

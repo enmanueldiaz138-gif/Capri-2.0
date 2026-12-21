@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.capri.assistant.core.CapriIdentity
 import com.capri.assistant.ai.CapriEngine
@@ -118,8 +119,17 @@ class MainActivity : ComponentActivity() {
 
         // El historial de la sesión vive en el ViewModel:
         // sobrevive a la recreación de la Activity.
-        val viewModel =
-            ViewModelProvider(this)[CapriChatViewModel::class.java]
+        // Inyección segura del contexto de aplicación: solo el
+        // proveedor de Play Integrity lo usa, en memoria (Etapa 9.7).
+        val viewModel = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return CapriChatViewModel(appContext = applicationContext) as T
+                }
+            }
+        )[CapriChatViewModel::class.java]
 
         setContent {
             CapriTheme {

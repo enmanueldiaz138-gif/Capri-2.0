@@ -48,7 +48,7 @@ class CapriHttpClientTest {
         val worker = worker(
             body = "{\"reply\":\"Hola desde Grok\",\"model\":\"grok-4\",\"origin\":\"grok\"}"
         )
-        val client = client(worker, appToken = "token-de-prueba")
+        val client = client(worker, FakeIntegrity("token-de-prueba"))
 
         val result = client.ask(
             AiRequest(
@@ -67,7 +67,10 @@ class CapriHttpClientTest {
         // Esquema de petición POST JSON exacto.
         assertEquals("POST", worker.capturedMethod)
         assertTrue(worker.capturedHeaders["content-type"]!!.startsWith("application/json"))
-        assertEquals("token-de-prueba", worker.capturedHeaders["x-capri-token"])
+        assertEquals(
+            "token-de-prueba",
+            worker.capturedHeaders["x-capri-integrity-token"]
+        )
         assertEquals(
             "{\"message\":\"hola\",\"history\":" +
                 "[{\"author\":\"USER\",\"text\":\"previo\"}," +
@@ -278,7 +281,10 @@ class CapriHttpClientTest {
             val ok = worker(
                 body = "{\"reply\":\"respuesta\",\"model\":\"grok-4\",\"origin\":\"grok\"}"
             )
-            val conToken = CapriHttpClient("http://127.0.0.1:${ok.port}", appToken = "TOKEN-SECRETO-DEL-APK")
+            val conToken = CapriHttpClient(
+                "http://127.0.0.1:${ok.port}",
+                integrity = FakeIntegrity("TOKEN-SECRETO-DEL-APK")
+            )
             conToken.ask(
                 AiRequest(
                     message = "MENSAJE-SECRETO-DEL-USUARIO",
@@ -287,7 +293,10 @@ class CapriHttpClientTest {
             )
 
             val fallo = worker(status = 500, body = "SECRETO-QUE-NO-DEBE-VIAJAR")
-            val sinToken = CapriHttpClient("http://127.0.0.1:${fallo.port}")
+            val sinToken = CapriHttpClient(
+                "http://127.0.0.1:${fallo.port}",
+                integrity = FakeIntegrity()
+            )
             sinToken.ask(AiRequest(message = "MENSAJE-SECRETO-DEL-USUARIO"))
         } finally {
             System.setOut(outReal)
@@ -402,15 +411,54 @@ class CapriHttpClientTest {
         assertNotNull(client)
     }
 
-    @Test
-    fun tokenSoloSeEnviaSiEstaConfigurado() {
-        val sinToken = worker(body = "{\"reply\":\"ok\",\"model\":\"m\",\"origin\":\"grok\"}")
-        client(sinToken).ask(AiRequest(message = "hola"))
-        assertFalse(sinToken.capturedHeaders.containsKey("x-capri-token"))
+    // ---------------------------------------------------------------
+    // Play Integrity (Etapa 9.7): cabecera, hash exacto y fail-closed
+    // ---------------------------------------------------------------
 
-        val conToken = worker(body = "{\"reply\":\"ok\",\"model\":\"m\",\"origin\":\"grok\"}")
-        client(conToken, appToken = "token-de-prueba").ask(AiRequest(message = "hola"))
-        assertEquals("token-de-prueba", conToken.capturedHeaders["x-capri-token"])
+    @Test
+    fun elTokenDeIntegridadViajaEnLaCabeceraCorrecta() {
+        val worker = worker(body = "{\"reply\":\"ok\",\"model\":\"m\",\"origin\":\"grok\"}")
+        val fake = FakeIntegrity("token-de-prueba")
+        client(worker, fake).ask(AiRequest(message = "hola"))
+
+        // Criterio Android 2: la cabecera correcta, y solo esa.
+        assertEquals(
+            "token-de-prueba",
+            worker.capturedHeaders["x-capri-integrity-token"]
+        )
+        assertFalse(worker.capturedHeaders.containsKey("x-capri-token"))
+    }
+
+    @Test
+    fun elHashPedidoAlProveedorEsElDelCuerpoExactoTransmitido() {
+        val worker = worker(body = "{\"reply\":\"ok\",\"model\":\"m\",\"origin\":\"grok\"}")
+        val fake = FakeIntegrity()
+        client(worker, fake).ask(
+            AiRequest(message = "hola", context = "IDENTIDAD: Capri")
+        )
+
+        // Criterio Android 1 (nivel HTTP): el hash que el cliente
+        // compromete es reproducible del cuerpo EXACTO que llegó.
+        assertEquals(1, fake.requests)
+        val hashEsperado = CapriIntegrity.requestHashOf(worker.capturedBody)
+        assertEquals(hashEsperado, fake.lastRequestHash)
+    }
+
+    @Test
+    fun sinTokenDeIntegridadNoSeTransmiteLaSolicitud() {
+        // Criterio Android 3: si el proveedor de integridad falla,
+        // la solicitud NO se transmite y el resultado es NetworkError.
+        val worker = worker(body = "{\"reply\":\"ok\",\"model\":\"m\",\"origin\":\"grok\"}")
+        val cliente = client(worker, FakeIntegrity(token = null))
+
+        val resultado = cliente.ask(AiRequest(message = "hola"))
+        assertTrue(resultado is AiResult.NetworkError)
+        assertEquals(0, worker.accepted)
+
+        // Sin fuente de integridad, tampoco se transmite nada.
+        val sinFuente = CapriHttpClient("http://127.0.0.1:${worker.port}")
+        assertTrue(sinFuente.ask(AiRequest(message = "hola")) is AiResult.NetworkError)
+        assertEquals(0, worker.accepted)
     }
 
     @Test
@@ -452,8 +500,15 @@ class CapriHttpClientTest {
         return worker
     }
 
-    private fun client(worker: FakeWorker, appToken: String = "", readTimeoutMs: Int = 5_000) =
-        CapriHttpClient("http://127.0.0.1:${worker.port}", appToken = appToken, readTimeoutMs = readTimeoutMs)
+    private fun client(
+        worker: FakeWorker,
+        integrity: CapriIntegrityTokenSource = FakeIntegrity(),
+        readTimeoutMs: Int = 5_000
+    ) = CapriHttpClient(
+        "http://127.0.0.1:${worker.port}",
+        integrity = integrity,
+        readTimeoutMs = readTimeoutMs
+    )
 
     /**
      * Servidor HTTP/1.1 mínimo para pruebas: registra la petición
