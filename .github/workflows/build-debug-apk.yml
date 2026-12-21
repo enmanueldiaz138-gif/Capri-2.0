@@ -3,7 +3,10 @@ name: Build debug APK
 # Permisos mínimos: solo lectura del repositorio. Ningún paso
 # escribe en GitHub ni necesita el token de escritura.
 permissions:
-  contents: read
+  # ETAPA 9.8I (rama temporal de compilación): write es necesario
+  # para guardar el APK Internal en la rama de datos efímera
+  # `apk-9-8i` y poder recogerlo manualmente. No aplica a main.
+  contents: write
 
 on:
   push:
@@ -120,6 +123,23 @@ jobs:
           path: app/build/outputs/apk/internal/debug/app-internal-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      # ETAPA 9.8I — guardar el APK Internal en la rama de datos
+      # efímera `apk-9-8i` para su recogida manual vía git (el
+      # almacenamiento de artefactos no es descargable desde el
+      # entorno de trabajo autorizado). Rama retirable tras la
+      # recogida; nunca toca main.
+      - name: Guardar el APK Internal en la rama de datos (9.8I)
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan apk-9-8i
+          git rm -rf --cached . --quiet || true
+          cp app/build/outputs/apk/internal/debug/app-internal-debug.apk app-internal-debug.apk
+          git add app-internal-debug.apk
+          git commit -m "Etapa 9.8I: APK Internal de depuración (entrega manual)"
+          git push -f origin apk-9-8i
 
       - name: Publicar informe de pruebas
         if: always()
