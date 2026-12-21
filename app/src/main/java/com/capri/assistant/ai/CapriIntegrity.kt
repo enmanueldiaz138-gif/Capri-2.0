@@ -1,9 +1,11 @@
 package com.capri.assistant.ai
 
 import android.content.Context
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.tasks.Tasks
 import com.google.android.play.core.integrity.IntegrityManagerFactory
 import com.google.android.play.core.integrity.StandardIntegrityManager
+import com.google.android.play.core.integrity.model.StandardIntegrityErrorCode
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -55,19 +57,118 @@ object CapriIntegrity {
     }
 }
 
+// ─── Orquestación de la recuperación del proveedor ─────────────────
+// Zona con TIPOS PROPIOS: toda la lógica de recuperación vive aquí y
+// se prueba sin tocar los tipos de Google (que solo se invocan desde
+// PlayIntegrityChain, ver abajo).
+
+/**
+ * Resultado de un intento de solicitud de token:
+ *  - [Ok]: token obtenido;
+ *  - [ProveedorInvalido]: Google indicó que el proveedor preparado ya
+ *    no sirve (expiró): el proveedor quedó marcado para descartar y
+ *    procede la recuperación controlada;
+ *  - [Error]: cualquier otro fallo (red, tiempo de espera, veredicto
+ *    vacío…): NO procede recuperación ni reintentos.
+ */
+internal sealed class IntentoToken {
+    data class Ok(val token: String) : IntentoToken()
+    object ProveedorInvalido : IntentoToken()
+    object Error : IntentoToken()
+}
+
+/**
+ * Operaciones del proveedor de tokens de Play Integrity, con
+ * semántica de recuperación explícita. La implementación real está
+ * en [PlayIntegrityChain] (zona de tipos de Google).
+ */
+internal interface OperacionesProveedor {
+    /** Garantiza un proveedor preparado; `false` si no fue posible. */
+    fun preparar(): Boolean
+
+    /**
+     * Descarta el proveedor que hizo fallar el último [pedirToken].
+     *
+     * @return `true` si ESTE llamador lo descartó (debe preparar un
+     * proveedor nuevo); `false` si otro hilo ya lo descartó y el
+     * proveedor vigente ya es nuevo (no preparar de más).
+     */
+    fun descartar(): Boolean
+
+    /** Pide el token y clasifica el resultado en [IntentoToken]. */
+    fun pedirToken(requestHash: String): IntentoToken
+}
+
+/**
+ * Recuperación CONTROLADA del proveedor expirado o inválido.
+ *
+ * Flujo cuando Google indica que el proveedor es inválido
+ * ([IntentoToken.ProveedorInvalido]): descartar el proveedor
+ * anterior, preparar uno nuevo y reintentar la solicitud del token
+ * UNA sola vez. Si la recuperación falla —o el reintento también
+ * falla— se devuelve `null` y la app continúa con el motor local
+ * (LOCAL_ENGINE). Nunca hay reintentos ilimitados: los errores
+ * generales de red o desconocidos ([IntentoToken.Error]) no
+ * disparan recuperación alguna.
+ */
+internal class RecuperacionProveedor(
+    private val ops: OperacionesProveedor
+) : CapriIntegrityTokenSource {
+
+    override fun tokenFor(requestHash: String): String? {
+        return try {
+            when (val intento = ops.pedirToken(requestHash)) {
+                is IntentoToken.Ok -> intento.token
+                IntentoToken.ProveedorInvalido -> recuperarYReintentar(requestHash)
+                IntentoToken.Error -> null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Descarta → prepara → reintenta (una sola vez). La sección se
+     * serializa para que solicitudes concurrentes no provoquen
+     * preparaciones innecesarias; si otro hilo ya reemplazó el
+     * proveedor, se reintenta con el proveedor nuevo sin preparar
+     * de más.
+     */
+    private fun recuperarYReintentar(requestHash: String): String? {
+        synchronized(this) {
+            if (ops.descartar() && !ops.preparar()) {
+                // Recuperación fallida: sin proveedor nuevo no hay
+                // reintento. Fail-closed → null → LOCAL_ENGINE.
+                return null
+            }
+            val reintento = ops.pedirToken(requestHash)
+            return (reintento as? IntentoToken.Ok)?.token
+        }
+    }
+}
+
+// ─── Zona de tipos de Google (solo se INVOCAN, nunca se implementan) ─
+
 /**
  * Cadena REAL de Play Integrity (`StandardIntegrityManager`).
  *
  * Los tipos de Google solo se INVOCAN desde aquí (nunca se
  * implementan ni se exponen), y TODOS los errores — creación del
- * manager (p. ej. Google Play Services ausente o roto),
- * preparación del proveedor o solicitud del token — se capturan y
- * devuelven `null`: jamás se lanzan hacia el llamador.
+ * manager (p. ej. Google Play Services ausente o roto), preparación
+ * del proveedor o solicitud del token — se capturan y se clasifican:
+ * jamás se lanzan hacia el llamador.
+ *
+ * PROVEEDOR EXPIRADO: cuando Google indica que el proveedor
+ * preparado ya no es válido (`INTEGRITY_TOKEN_PROVIDER_INVALID`),
+ * [pedirToken] lo marca y [descartar] lo retira de forma precisa
+ * (solo si sigue siendo el vigente), de modo que [preparar] instale
+ * un proveedor nuevo sin preparaciones duplicadas aunque haya
+ * solicitudes concurrentes.
  */
 internal class PlayIntegrityChain(
     private val appContext: Context,
     private val projectNumber: Long
-) : CapriIntegrityTokenSource {
+) : OperacionesProveedor {
 
     /** DIFERIDO y tolerante a fallos: null si Play Services falla. */
     private val manager: StandardIntegrityManager? by lazy {
@@ -82,45 +183,104 @@ internal class PlayIntegrityChain(
     @Volatile
     private var provider: StandardIntegrityManager.StandardIntegrityTokenProvider? = null
 
-    override fun tokenFor(requestHash: String): String? {
+    /** Proveedor que hizo fallar el último [pedirToken]. */
+    @Volatile
+    private var ultimoProveedorFallido: StandardIntegrityManager.StandardIntegrityTokenProvider? = null
+
+    private val candado = Any()
+
+    override fun preparar(): Boolean {
+        provider?.let { return true }
+        synchronized(candado) {
+            // Deduplicación: un proveedor ya preparado por otro hilo
+            // se reutiliza; solo se prepara uno nuevo si no hay.
+            provider?.let { return true }
+            val managerLocal = manager ?: return false
+            return try {
+                val request = StandardIntegrityManager.PrepareIntegrityTokenRequest.builder()
+                    .setCloudProjectNumber(projectNumber)
+                    .build()
+                val preparado = Tasks.await(
+                    managerLocal.prepareIntegrityToken(request),
+                    PREPARE_TIMEOUT_SECONDS,
+                    TimeUnit.SECONDS
+                )
+                provider = preparado
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    override fun descartar(): Boolean {
+        synchronized(candado) {
+            val fallido = ultimoProveedorFallido
+            ultimoProveedorFallido = null
+            // Solo retira el proveedor que falló si AÚN es el
+            // vigente: si otro hilo ya lo reemplazó, el proveedor
+            // actual es nuevo y no se descarta (ni se prepara otro).
+            if (fallido != null && provider === fallido) {
+                provider = null
+                return true
+            }
+            return false
+        }
+    }
+
+    override fun pedirToken(requestHash: String): IntentoToken {
+        if (!preparar()) return IntentoToken.Error
+        val usado = provider ?: return IntentoToken.Error
         return try {
-            val prepared = prepare() ?: return null
             val request = StandardIntegrityManager.StandardIntegrityTokenRequest.builder()
                 .setRequestHash(requestHash)
                 .build()
             val response = Tasks.await(
-                prepared.request(request),
+                usado.request(request),
                 TOKEN_TIMEOUT_SECONDS,
                 TimeUnit.SECONDS
             )
-            response.token().takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
-            null
+            val token = response.token()
+            if (token.isNullOrBlank()) IntentoToken.Error else IntentoToken.Ok(token)
+        } catch (e: Exception) {
+            if (esProveedorInvalido(e)) {
+                synchronized(candado) { ultimoProveedorFallido = usado }
+                IntentoToken.ProveedorInvalido
+            } else {
+                IntentoToken.Error
+            }
         }
     }
 
-    private fun prepare(): StandardIntegrityManager.StandardIntegrityTokenProvider? {
-        provider?.let { return it }
-        val managerLocal = manager ?: return null
-        return try {
-            val request = StandardIntegrityManager.PrepareIntegrityTokenRequest.builder()
-                .setCloudProjectNumber(projectNumber)
-                .build()
-            val prepared = Tasks.await(
-                managerLocal.prepareIntegrityToken(request),
-                PREPARE_TIMEOUT_SECONDS,
-                TimeUnit.SECONDS
-            )
-            provider = prepared
-            prepared
-        } catch (_: Exception) {
-            null
+    /**
+     * ¿Google indicó que el proveedor preparado ya no es válido?
+     *
+     * Detecta `ApiException` con el código
+     * `StandardIntegrityErrorCode.INTEGRITY_TOKEN_PROVIDER_INVALID`
+     * (incluido `IntegrityServiceException`, que la extiende),
+     * recorriendo la cadena de causas porque `Tasks.await` puede
+     * envolver el error. Cualquier otro error se clasifica como
+     * error general (sin recuperación).
+     */
+    private fun esProveedorInvalido(error: Throwable): Boolean {
+        var actual: Throwable? = error
+        var profundidad = 0
+        while (actual != null && profundidad < MAX_PROFUNDIDAD_CAUSA) {
+            if (actual is ApiException &&
+                actual.statusCode == StandardIntegrityErrorCode.INTEGRITY_TOKEN_PROVIDER_INVALID
+            ) {
+                return true
+            }
+            actual = actual.cause
+            profundidad++
         }
+        return false
     }
 
     private companion object {
         const val PREPARE_TIMEOUT_SECONDS = 10L
         const val TOKEN_TIMEOUT_SECONDS = 10L
+        const val MAX_PROFUNDIDAD_CAUSA = 5
     }
 }
 
@@ -133,6 +293,10 @@ internal class PlayIntegrityChain(
  * devuelven `null` sin excepción hacia el llamador. Sin token
  * válido la solicitud NO se transmite y CAPRI continúa
  * funcionando con el motor local (LOCAL_ENGINE).
+ *
+ * La cadena incluye la recuperación controlada del proveedor
+ * expirado ([RecuperacionProveedor]): UN reintento tras preparar un
+ * proveedor nuevo; sin reintentos ilimitados.
  */
 class PlayIntegrityTokenSource internal constructor(
     /** Crea la cadena de tokens (inyección para pruebas). */
@@ -140,7 +304,7 @@ class PlayIntegrityTokenSource internal constructor(
 ) : CapriIntegrityTokenSource {
 
     constructor(appContext: Context, projectNumber: Long) : this(
-        { PlayIntegrityChain(appContext, projectNumber) }
+        { RecuperacionProveedor(PlayIntegrityChain(appContext, projectNumber)) }
     )
 
     /** DIFERIDO: nada se toca hasta el primer uso; null si falla. */

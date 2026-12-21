@@ -160,7 +160,7 @@ test('Play Integrity 9: un token vencido se rechaza', async () => {
       payload: payloadValido({
         requestDetails: {
           requestHash: hash,
-          timestampMillis: AHORA_FIJO - 10 * 60 * 1000
+          timestampMillis: String(AHORA_FIJO - 10 * 60 * 1000)
         }
       })
     })
@@ -176,7 +176,7 @@ test('Play Integrity 9b: una marca temporal futura se rechaza', async () => {
       payload: payloadValido({
         requestDetails: {
           requestHash: hash,
-          timestampMillis: AHORA_FIJO + 10 * 60 * 1000
+          timestampMillis: String(AHORA_FIJO + 10 * 60 * 1000)
         }
       })
     })
@@ -458,4 +458,148 @@ test('Corrección JWT: los errores siguen provocando fallo seguro (fail-closed)'
   assert.equal(sinCredenciales.ok, false);
   assert.equal(sinCredenciales.status, 500);
   assert.equal(fetchImpl.llamadas.length, 0);
+});
+
+// ── Corrección de auditoría: timestampMillis (formato documentado) ──
+// Google documenta timestampMillis como cadena numérica JSON (int64
+// como texto). La validación debe aceptar ese formato, aceptar por
+// conveniencia números enteros exactos, y rechazar TODO lo demás de
+// forma estricta sin debilitar antigüedad ni tolerancia futura.
+
+test('Play Integrity 9d: una cadena numérica válida (formato documentado) se acepta', async () => {
+  const hash = await sha256Base64Url(CUERPO);
+  const resultado = await verificar({
+    fetchImpl: fetchGoogleSimulado({
+      payload: payloadValido({
+        requestDetails: {
+          requestHash: hash,
+          timestampMillis: String(AHORA_FIJO - 1000)
+        }
+      })
+    })
+  });
+  assert.deepEqual(resultado, { ok: true });
+});
+
+test('Play Integrity 9d2: un número entero exacto se acepta por conveniencia', async () => {
+  const hash = await sha256Base64Url(CUERPO);
+  const resultado = await verificar({
+    fetchImpl: fetchGoogleSimulado({
+      payload: payloadValido({
+        requestDetails: {
+          requestHash: hash,
+          timestampMillis: AHORA_FIJO - 1000
+        }
+      })
+    })
+  });
+  assert.deepEqual(resultado, { ok: true });
+});
+
+test('Play Integrity 9e: texto no numérico se rechaza siempre', async () => {
+  const hash = await sha256Base64Url(CUERPO);
+  for (const timestampMillis of [
+    'hoy', '12.5', '1e3', '0x10', ' 123', '123 ', '+123', '-1', '00', '0123', 'NaN'
+  ]) {
+    const resultado = await verificar({
+      fetchImpl: fetchGoogleSimulado({
+        payload: payloadValido({
+          requestDetails: { requestHash: hash, timestampMillis }
+        })
+      })
+    });
+    assert.equal(resultado.ok, false, `debe rechazar: ${JSON.stringify(timestampMillis)}`);
+    assert.equal(resultado.status, 401);
+  }
+});
+
+test('Play Integrity 9f: valores vacíos o de tipo inválido se rechazan', async () => {
+  const hash = await sha256Base64Url(CUERPO);
+  for (const timestampMillis of ['', ' ', null, undefined, true, false, {}, []]) {
+    const resultado = await verificar({
+      fetchImpl: fetchGoogleSimulado({
+        payload: payloadValido({
+          requestDetails: { requestHash: hash, timestampMillis }
+        })
+      })
+    });
+    assert.equal(resultado.ok, false, `debe rechazar: ${JSON.stringify(timestampMillis)}`);
+    assert.equal(resultado.status, 401);
+  }
+});
+
+test('Play Integrity 9g: cadenas demasiado antiguas o futuras se rechazan', async () => {
+  const hash = await sha256Base64Url(CUERPO);
+  // Justo fuera de los límites (edad máxima 300 s; futuro 60 s),
+  // en el formato de cadena documentado.
+  for (const timestampMillis of [
+    String(AHORA_FIJO - 300_001),
+    String(AHORA_FIJO + 60_001)
+  ]) {
+    const resultado = await verificar({
+      fetchImpl: fetchGoogleSimulado({
+        payload: payloadValido({
+          requestDetails: { requestHash: hash, timestampMillis }
+        })
+      })
+    });
+    assert.equal(resultado.ok, false, `debe rechazar: ${timestampMillis}`);
+    assert.equal(resultado.status, 401);
+  }
+});
+
+test('Play Integrity 9h: números no finitos, no enteros o inseguros se rechazan', async () => {
+  const hash = await sha256Base64Url(CUERPO);
+  for (const timestampMillis of [
+    123.5,
+    NaN,
+    Infinity,
+    -Infinity,
+    Number.MAX_SAFE_INTEGER + 1,
+    '9007199254740993'
+  ]) {
+    const resultado = await verificar({
+      fetchImpl: fetchGoogleSimulado({
+        payload: payloadValido({
+          requestDetails: { requestHash: hash, timestampMillis }
+        })
+      })
+    });
+    assert.equal(resultado.ok, false, `debe rechazar: ${String(timestampMillis)}`);
+    assert.equal(resultado.status, 401);
+  }
+});
+
+test('Play Integrity 9i: fechas fuera del rango válido se rechazan', async () => {
+  const hash = await sha256Base64Url(CUERPO);
+  for (const timestampMillis of [
+    -1,
+    253_402_300_799_999 + 1,
+    '999999999999999'
+  ]) {
+    const resultado = await verificar({
+      fetchImpl: fetchGoogleSimulado({
+        payload: payloadValido({
+          requestDetails: { requestHash: hash, timestampMillis }
+        })
+      })
+    });
+    assert.equal(resultado.ok, false, `debe rechazar: ${String(timestampMillis)}`);
+    assert.equal(resultado.status, 401);
+  }
+});
+
+test('Play Integrity 9j: el fallo del timestamp conserva el comportamiento fail-closed', async () => {
+  // Con timestamp inválido NUNCA se acepta, aunque todo lo demás
+  // del veredicto sea válido: la verificación termina en 401 sin
+  // atajos ni degradación silenciosa.
+  const hash = await sha256Base64Url(CUERPO);
+  const resultado = await verificar({
+    fetchImpl: fetchGoogleSimulado({
+      payload: payloadValido({
+        requestDetails: { requestHash: hash, timestampMillis: '1234567890abc' }
+      })
+    })
+  });
+  assert.deepEqual(resultado, { ok: false, status: 401, code: 'unauthorized' });
 });

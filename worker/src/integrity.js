@@ -31,6 +31,10 @@ export const PACKAGE_NAME = 'com.capri.assistant';
 /** Marca temporal: tolerancia futura (deriva de reloj) y edad máxima. */
 const FUTURE_TOLERANCE_MS = 60_000;
 const MAX_AGE_MS = 300_000;
+// Rango de fecha válido para timestampMillis: época Unix (0) hasta
+// 9999-12-31T23:59:59.999Z. Fuera de ahí el valor no representa una
+// fecha válida y se rechaza ANTES de calcular la antigüedad.
+const MAX_TIMESTAMP_MS = 253_402_300_799_999;
 
 const SCOPE_PLAY_INTEGRITY = 'https://www.googleapis.com/auth/playintegrity';
 
@@ -119,6 +123,38 @@ async function signedAssertion(serviceAccount, nowSeconds) {
  *          now?: () => number, fetchImpl?: typeof fetch}} params
  * @returns {Promise<{ok: true} | {ok: false, status: number, code: string}>}
  */
+/**
+ * Analiza `timestampMillis` del veredicto con el formato que
+ * documenta Google para JSON: int64 como CADENA numérica. Por
+ * conveniencia también se aceptan números enteros exactos.
+ *
+ * Devuelve la marca temporal en milisegundos, o `null` si el valor
+ * no es válido (fail-closed). Se rechaza de plano:
+ *  - cadenas vacías, con espacios, signo '+', signo '-', decimales,
+ *    notación exponencial o hexadecimal, ceros a la izquierda y
+ *    cualquier otro texto;
+ *  - booleanos, null, objetos y arrays;
+ *  - números no finitos, no enteros o fuera del rango seguro de
+ *    enteros de JavaScript (precisión exacta garantizada);
+ *  - fechas fuera del rango válido (ver MAX_TIMESTAMP_MS).
+ */
+function parsearTimestampMillis(valor) {
+  let ms;
+  if (typeof valor === 'number') {
+    ms = valor;
+  } else if (typeof valor === 'string') {
+    // Cadena numérica estricta y canónica: "0" o [1-9] seguido de
+    // hasta 14 dígitos más (15 en total, siempre exactos).
+    if (!/^(?:0|[1-9]\d{0,14})$/.test(valor)) return null;
+    ms = Number(valor);
+  } else {
+    return null;
+  }
+  if (!Number.isSafeInteger(ms)) return null;
+  if (ms < 0 || ms > MAX_TIMESTAMP_MS) return null;
+  return ms;
+}
+
 export async function verifyIntegrityToken({
   token,
   rawBody,
@@ -251,12 +287,18 @@ export async function verifyIntegrityToken({
     return { ok: false, status: 401, code: 'unauthorized' };
   }
 
-  // Marca temporal: presente, numérica, reciente y no futura.
-  const timestamp = details.timestampMillis;
-  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) {
+  // Marca temporal: el formato documentado por Google para JSON es
+  // una cadena numérica (int64 como texto); por conveniencia también
+  // se aceptan números enteros exactos. La conversión es estricta y
+  // segura: cualquier otra forma se rechaza ANTES de calcular la
+  // antigüedad (fail-closed).
+  const timestamp = parsearTimestampMillis(details.timestampMillis);
+  if (timestamp === null) {
     return { ok: false, status: 401, code: 'unauthorized' };
   }
   const nowMs = now();
+  // Antigüedad y tolerancia futura: sin cambios (edad máxima
+  // MAX_AGE_MS; futuro permitido FUTURE_TOLERANCE_MS).
   if (timestamp > nowMs + FUTURE_TOLERANCE_MS || nowMs - timestamp > MAX_AGE_MS) {
     return { ok: false, status: 401, code: 'unauthorized' };
   }

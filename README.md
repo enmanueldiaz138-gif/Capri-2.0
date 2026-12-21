@@ -155,7 +155,10 @@ UI → CapriChatViewModel → CapriCore → ConsentGatedClient
   **estadística** (lo que Google afirma de la app y el dispositivo),
   no una identidad criptográfica por instalación; sustituyó al
   antiguo `APP_TOKEN` embebido en el APK (extraíble), que fue
-  ELIMINADO.
+  ELIMINADO. Si Google indica que el proveedor de tokens expiró, la
+  app lo descarta, prepara uno nuevo y reintenta la solicitud UNA
+  sola vez; si la recuperación falla, la app sigue con el motor
+  local (LOCAL_ENGINE), sin reintentos ilimitados.
 
 ---
 
@@ -194,14 +197,14 @@ Este es el eje del proyecto. Reglas verificadas por pruebas automáticas:
 cd worker && npm test
 ```
 
-- **Android (303 pruebas por variante; 26 clases):** consentimiento y privacidad, concurrencia
+- **Android (327 pruebas por variante; 29 clases):** consentimiento y privacidad, concurrencia
   y cancelación (carreras de revocación, STOP, sustitución de turnos),
   cliente HTTP (contrato, límites, errores, honestidad de origen),
   contratos del motor de inteligencia, y los módulos funcionales
   (`CapriValues`, `CapriLearning`, `CapriReasoning`,
   `CapriConversationAnalysis`, `CapriActivity`, núcleo…). Los informes
   quedan en `app/build/reports/tests/`.
-- **Worker (120 pruebas):** validación de solicitudes, límites,
+- **Worker (128 pruebas):** validación de solicitudes, límites,
   seguridad del token, privacidad del contexto, errores y contrato de
   respuesta.
 - **Integración app ↔ Worker (`WorkerIntegrationTest`):** usa el

@@ -7,7 +7,10 @@ import com.capri.assistant.ai.CapriAiClient
 import com.capri.assistant.ai.CapriAiConfig
 import com.capri.assistant.ai.CapriHttpClient
 import com.capri.assistant.ai.CapriReplyOrigin
+import com.capri.assistant.ai.IntentoToken
+import com.capri.assistant.ai.OperacionesProveedor
 import com.capri.assistant.ai.PlayIntegrityTokenSource
+import com.capri.assistant.ai.RecuperacionProveedor
 import com.capri.assistant.ai.MAX_REPLY_LENGTH
 import com.capri.assistant.activity.CapriActivity
 import com.capri.assistant.context.CapriContextManager
@@ -348,6 +351,34 @@ class CapriChatAiIntegrationTest {
         val cliente = CapriHttpClient(
             endpoint = "http://127.0.0.1:1",
             integrity = integridadRota
+        )
+        val viewModel = vmAutorizado(cliente)
+        viewModel.sendMessage("hola")
+
+        val respuesta = viewModel.messages.last()
+        assertEquals(ChatAuthor.CAPRI, respuesta.author)
+        assertTrue(respuesta.text.isNotBlank())
+        assertEquals(CapriReplyOrigin.LOCAL_ENGINE, respuesta.origin)
+    }
+
+    @Test
+    fun recuperacionFallidaDelProveedorNoTransmiteYUsaMotorLocal() {
+        // Corrección de auditoría B: si el proveedor expira y la
+        // recuperación falla, NO hay token válido → la solicitud
+        // externa NO se envía (fail-closed) y CAPRI continúa con
+        // LOCAL_ENGINE.
+        val opsRotas = object : OperacionesProveedor {
+            override fun preparar(): Boolean = false
+            override fun descartar(): Boolean = true
+            override fun pedirToken(requestHash: String): IntentoToken =
+                IntentoToken.ProveedorInvalido
+        }
+        val fuente = PlayIntegrityTokenSource({ RecuperacionProveedor(opsRotas) })
+        assertNull(fuente.tokenFor("hash-cualquiera"))
+
+        val cliente = CapriHttpClient(
+            endpoint = "http://127.0.0.1:1",
+            integrity = fuente
         )
         val viewModel = vmAutorizado(cliente)
         viewModel.sendMessage("hola")

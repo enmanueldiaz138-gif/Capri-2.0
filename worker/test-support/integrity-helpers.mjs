@@ -48,7 +48,9 @@ export function payloadValido(sustituciones = {}) {
     requestDetails: {
       requestPackageName: PACKAGE,
       requestHash: HASH_DE_PRUEBA,
-      timestampMillis: AHORA_FIJO
+      // Formato documentado por Google para JSON: int64 como
+      // cadena numérica.
+      timestampMillis: String(AHORA_FIJO)
     },
     appIntegrity: {
       appRecognitionVerdict: 'PLAY_RECOGNIZED',

@@ -245,7 +245,7 @@ documenta **honestamente** lo que cada una protege y lo que no:
 | Capa | Qué hace | Limitaciones (reales) |
 |---|---|---|
 | 0. No desplegado | El endpoint no existe públicamente hasta autorización | — |
-| 1. **Play Integrity** (cabecera `X-Capri-Integrity-Token`, verificada contra Google; Etapa 9.7) | Solo acepta solicitudes de la app oficial instalada (`PLAY_RECOGNIZED` + `LICENSED`) en dispositivo íntegro (`MEETS_DEVICE_INTEGRITY`), con hash SHA-256 del cuerpo exacto coincidente y marca temporal reciente; **fail-closed** sin credenciales (`GOOGLE_SERVICE_ACCOUNT_JSON` → 500) o sin verificación (401) | Verificación **estadística** de la app y el dispositivo a nivel de población, no identidad criptográfica por instalación; un dispositivo comprometido puede no obtener token (la app sigue solo con motor local); sustituye al antiguo `APP_TOKEN` (token embebido extraíble), que fue ELIMINADO |
+| 1. **Play Integrity** (cabecera `X-Capri-Integrity-Token`, verificada contra Google; Etapa 9.7) | Solo acepta solicitudes de la app oficial instalada (`PLAY_RECOGNIZED` + `LICENSED`) en dispositivo íntegro (`MEETS_DEVICE_INTEGRITY`), con hash SHA-256 del cuerpo exacto coincidente y marca temporal reciente (formato estricto de `timestampMillis`: cadena numérica o entero exacto, en un rango de fechas válido); **fail-closed** sin credenciales (`GOOGLE_SERVICE_ACCOUNT_JSON` → 500) o sin verificación (401) | Verificación **estadística** de la app y el dispositivo a nivel de población, no identidad criptográfica por instalación; un dispositivo comprometido puede no obtener token (la app sigue solo con motor local); sustituye al antiguo `APP_TOKEN` (token embebido extraíble), que fue ELIMINADO |
 | 2. Rate limit por IP (30/min, en memoria) | Acota la tasa por cliente | Por aislante (no global); se reinicia al reciclar aislantes; detrás de NAT varias personas comparten cuota; IPs distribuidas lo eluden |
 | 3. Presupuesto diario de llamadas al motor (500/día por aislante, `DAILY_REQUEST_BUDGET`) | Acota el **coste** máximo de la API por aislante, incluso con IPs distribuidas | No es cuota global exacta: cada aislante cuenta por separado |
 | 4. Límites de tamaño y validación estricta | Imposibilita cuerpos o campos abusivos | (Ver §2) |
@@ -298,7 +298,7 @@ npm run validate:dev    # wrangler.dev.toml  (capri-grok-bridge-dev)
 npm run validate:prod   # wrangler.prod.toml (capri-grok-bridge-prod)
 ```
 
-**120 pruebas** (ejecución real verificada) cubren: solicitudes
+**128 pruebas** (ejecución real verificada) cubren: solicitudes
 válidas (incluida la llamada correcta a Grok con `Authorization`),
 JSON malformado, campos fuera de contrato, límites de
 `message`/`history`/`context`, historial excesivo, respuestas
@@ -314,8 +314,12 @@ y los **12 escenarios de verificación de Play Integrity** (token
 válido/ausente/manipulado, hash del cuerpo incorrecto, paquete
 incorrecto, app no reconocida, licencia inválida, integridad de
 dispositivo insuficiente, token vencido o futuro, credenciales de
-Google ausentes, error de OAuth y error de Google al decodificar)
-con dependencias simuladas inyectadas (`test/integrity.test.js`), la
+Google ausentes, error de OAuth y error de Google al decodificar),
+la **validación estricta de `timestampMillis`** (formato
+documentado por Google como cadena numérica; números enteros
+exactos por conveniencia; rechazo de texto, vacíos, valores no
+finitos o inseguros y fechas fuera de rango — 8 pruebas), con
+dependencias simuladas inyectadas (`test/integrity.test.js`), la
 **configuración CORS** (`Allow-Headers` con `X-Capri-Integrity-Token`,
 preflight `OPTIONS` y ausencia de bypass de la autenticación) y la
 **Corrección de auditoría del OAuth de Google** (endpoint fijado
