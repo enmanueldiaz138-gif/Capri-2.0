@@ -123,17 +123,14 @@ producción.
 
 #### CI del AAB (manual)
 
-El workflow **Build internal AAB** se ejecuta con
-`workflow_dispatch` y, temporalmente, con `push` limitado a la rama
-`stage/9-8b-aab-internal` (GitHub solo permite despachar con
-`workflow_dispatch` los workflows cuyo archivo existe en la rama
-principal; el disparador `push` es **temporal** y deberá eliminarse
-cuando esta etapa se integre en `main`, quedando solo
-`workflow_dispatch`). Compila `internalRelease` **sin claves**,
-comprueba que únicamente `internalRelease` puede generar bundle y
-valida paquete, etiqueta, versión, SDK, endpoint Dev y ausencia de
-credenciales (`scripts/validar-aab-internal.sh`). Publica solo el
-informe de pruebas: el AAB no se distribuye desde CI.
+El workflow **Build internal AAB** se ejecuta únicamente con
+`workflow_dispatch` (sin triggers automáticos: no se dispara con
+`push` ni con eventos de pull request). Compila `internalRelease`
+**sin claves**, comprueba que únicamente `internalRelease` puede
+generar bundle y valida paquete, etiqueta, versión, SDK, endpoint
+Dev y ausencia de credenciales (`scripts/validar-aab-internal.sh`).
+Publica solo el informe de pruebas: el AAB no se distribuye desde
+CI.
 
 ### Obtener el APK desde GitHub Actions
 
