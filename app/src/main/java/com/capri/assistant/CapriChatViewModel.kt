@@ -21,6 +21,10 @@ import com.capri.assistant.core.CapriCore
 import com.capri.assistant.core.CapriTurn
 import com.capri.assistant.core.ReplyCommitGuard
 import com.capri.assistant.expression.CapriExpressionState
+import com.capri.assistant.voice.AndroidTtsEngine
+import com.capri.assistant.voice.CapriVoice
+import com.capri.assistant.voice.CapriVoiceEngine
+import com.capri.assistant.voice.NoVoiceEngine
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executor
@@ -113,7 +117,13 @@ class CapriChatViewModel(
      * Nunca se guarda más allá del proveedor de tokens (que vive
      * solo en memoria). Null en pruebas.
      */
-    private val appContext: android.content.Context? = null
+    private val appContext: android.content.Context? = null,
+    /**
+     * Motor de voz TTS (inyección explícita para pruebas). Por
+     * defecto se construye el real desde [appContext]; sin contexto,
+     * la voz queda desactivada.
+     */
+    private val voiceEngineOverride: CapriVoiceEngine? = null
 ) : ViewModel() {
 
     /**
@@ -122,6 +132,17 @@ class CapriChatViewModel(
      */
     private val rawClient: CapriAiClient? =
         aiClientOverride ?: buildConfiguredClient()
+
+    /**
+     * Voz de CAPRI (TTS LOCAL del dispositivo, Etapa 9.9A).
+     * DESACTIVADA por defecto. Solo locuta las respuestas reales de
+     * Capri; no modifica textos, identidad ni historial.
+     */
+    val voice: CapriVoice = CapriVoice(
+        voiceEngineOverride
+            ?: appContext?.let { AndroidTtsEngine(it) }
+            ?: NoVoiceEngine
+    )
 
     /**
      * Consentimiento explícito del usuario para usar el motor
@@ -376,15 +397,20 @@ class CapriChatViewModel(
 
                 isWaiting.value = false
 
-                messages.add(
-                    ChatMessage(
-                        author = ChatAuthor.CAPRI,
-                        text = turn.replyText,
-                        mood = turn.mood,
-                        expression = turn.expression,
-                        origin = turn.origin
-                    )
+                val published = ChatMessage(
+                    author = ChatAuthor.CAPRI,
+                    text = turn.replyText,
+                    mood = turn.mood,
+                    expression = turn.expression,
+                    origin = turn.origin
                 )
+                messages.add(published)
+
+                // Voz (9.9A): SOLO las respuestas reales de Capri se
+                // leen en voz alta, con el texto EXACTO publicado. El
+                // texto de estado, las notas de sesión y cualquier
+                // contenido interno jamás se verbalizan.
+                voice.speak(published.text, published.id)
 
                 expression.value = turn.expression
                 status.value = composeStatus(turn)
@@ -512,6 +538,9 @@ class CapriChatViewModel(
      */
     fun stopActions() {
 
+        // STOP: la voz se interrumpe INMEDIATAMENTE.
+        voice.stop()
+
         val inFlight = synchronized(lock) {
             pendingReply?.takeIf { !it.isDone } != null
         }
@@ -542,6 +571,7 @@ class CapriChatViewModel(
      */
     fun clearSession() {
 
+        voice.stop()
         supersedePending()
 
         core.clearSessionContext()
@@ -563,6 +593,8 @@ class CapriChatViewModel(
 
     override fun onCleared() {
         supersedePending()
+        // Liberación de los recursos TTS (Etapa 9.9A).
+        voice.release()
         if (ownsExecutor && replyExecutor is ExecutorService) {
             replyExecutor.shutdownNow()
         }
