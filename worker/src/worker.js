@@ -90,6 +90,26 @@ export async function handleRequest(request, env, deps = {}) {
       extraHeaders
     );
 
+  // ── Preflight CORS: OPTIONS con origen autorizado ─────────────
+  //
+  // Los preflights de navegador no llevan cabeceras de
+  // autenticación: se responde 204 con las cabeceras CORS, que
+  // autorizan `Content-Type` y `X-Capri-Integrity-Token`. La
+  // solicitud real (POST) sigue pasando por TODA la cadena:
+  // método, rate limit, validación estricta y verificación de
+  // integridad contra Google. Sin origen autorizado, OPTIONS cae
+  // al 405 habitual.
+  if (request.method === 'OPTIONS' && cors['Access-Control-Allow-Origin'] !== undefined) {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        ...cors
+      }
+    });
+  }
+
   // ── Método HTTP permitido: solo POST ──────────────────────────
   if (request.method !== 'POST') {
     return fail(405, ERROR_CODES.METHOD_NOT_ALLOWED, null, {
@@ -225,7 +245,7 @@ function resolveCors(request, env) {
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'POST',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Capri-Integrity-Token',
     'Vary': 'Origin'
   };
 }

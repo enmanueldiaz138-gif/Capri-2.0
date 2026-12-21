@@ -230,6 +230,11 @@ compatible con el consentimiento pendiente de M-3.
 - **CORS:** desactivado por defecto (el consumo previsto es la app
   Android nativa). `ALLOWED_ORIGINS` acepta una lista **exacta**
   de orígenes web; nunca `*`. No se inventan dominios.
+  `Access-Control-Allow-Headers` autoriza `Content-Type` y
+  `X-Capri-Integrity-Token` (la cabecera de Play Integrity), y el
+  preflight `OPTIONS` de un origen autorizado responde `204` con
+  esas cabeceras. El preflight NO autentica nada: la solicitud real
+  (POST) exige la verificación de integridad completa.
 - **Abuso y acceso:** defensa por capas detallada abajo.
 
 ### Protección del endpoint: capas y limitaciones
@@ -293,7 +298,7 @@ npm run validate:dev    # wrangler.dev.toml  (capri-grok-bridge-dev)
 npm run validate:prod   # wrangler.prod.toml (capri-grok-bridge-prod)
 ```
 
-**114 pruebas** (ejecución real verificada) cubren: solicitudes
+**120 pruebas** (ejecución real verificada) cubren: solicitudes
 válidas (incluida la llamada correcta a Grok con `Authorization`),
 JSON malformado, campos fuera de contrato, límites de
 `message`/`history`/`context`, historial excesivo, respuestas
@@ -310,8 +315,10 @@ válido/ausente/manipulado, hash del cuerpo incorrecto, paquete
 incorrecto, app no reconocida, licencia inválida, integridad de
 dispositivo insuficiente, token vencido o futuro, credenciales de
 Google ausentes, error de OAuth y error de Google al decodificar)
-con dependencias simuladas inyectadas (`test/integrity.test.js`), y
-la **Corrección de auditoría del OAuth de Google** (endpoint fijado
+con dependencias simuladas inyectadas (`test/integrity.test.js`), la
+**configuración CORS** (`Allow-Headers` con `X-Capri-Integrity-Token`,
+preflight `OPTIONS` y ausencia de bypass de la autenticación) y la
+**Corrección de auditoría del OAuth de Google** (endpoint fijado
 en `https://oauth2.googleapis.com/token`, `token_uri` de las
 credenciales ignorado y un destino alterno rechazado, sin
 redirecciones que puedan desviar la aserción firmada).
