@@ -108,6 +108,19 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # ETAPA 9.8I — solicitud manual explícita: distribuir el APK
+      # Internal de depuración para la prueba física controlada. Es
+      # el «paso manual autorizado, fuera de CI» que el comentario
+      # anterior reserva: se ejecuta solo bajo demanda, desde una
+      # rama temporal de compilación, sin tocar main.
+      - name: Publicar el APK Internal (solicitud manual 9.8I)
+        uses: actions/upload-artifact@v7
+        with:
+          name: capri-internal-debug-apk
+          path: app/build/outputs/apk/internal/debug/app-internal-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Publicar informe de pruebas
         if: always()
         uses: actions/upload-artifact@v7
