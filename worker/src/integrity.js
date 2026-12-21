@@ -33,7 +33,13 @@ const FUTURE_TOLERANCE_MS = 60_000;
 const MAX_AGE_MS = 300_000;
 
 const SCOPE_PLAY_INTEGRITY = 'https://www.googleapis.com/auth/playintegrity';
-const TOKEN_URI_DEFAULT = 'https://oauth2.googleapis.com/token';
+
+/**
+ * Endpoint OAuth FIJO de Google. NO se lee `token_uri` del JSON de
+ * credenciales: una configuración incorrecta (o maliciosa) jamás
+ * debe poder desviar una aserción JWT firmada a otro servidor.
+ */
+const OAUTH_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const DECODE_ENDPOINT = 'https://playintegrity.googleapis.com/v1/';
 
 const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -79,12 +85,11 @@ function pemToDer(pem) {
 
 /** Aserción JWT firmada RS256 para el intercambio OAuth. */
 async function signedAssertion(serviceAccount, nowSeconds) {
-  const tokenUri = serviceAccount.token_uri || TOKEN_URI_DEFAULT;
   const header = { alg: 'RS256', typ: 'JWT' };
   const claims = {
     iss: serviceAccount.client_email,
     scope: SCOPE_PLAY_INTEGRITY,
-    aud: tokenUri,
+    aud: OAUTH_TOKEN_ENDPOINT,
     iat: nowSeconds - 60,
     exp: nowSeconds + 3600
   };
@@ -142,6 +147,16 @@ export async function verifyIntegrityToken({
   ) {
     return { ok: false, status: 500, code: 'internal_error' };
   }
+  // RECHAZO de destinos OAuth alternativos: si las credenciales
+  // declaran un `token_uri` distinto del endpoint oficial de
+  // Google, la configuración se rechaza completa (fail-closed) y
+  // NUNCA se envía una aserción firmada a ese destino.
+  if (
+    serviceAccount.token_uri !== undefined &&
+    serviceAccount.token_uri !== OAUTH_TOKEN_ENDPOINT
+  ) {
+    return { ok: false, status: 500, code: 'internal_error' };
+  }
 
   // Token ausente o vacío: rechazo inmediato, sin llamar a nadie.
   if (typeof token !== 'string' || token.length === 0) {
@@ -158,10 +173,12 @@ export async function verifyIntegrityToken({
       serviceAccount,
       Math.floor(now() / 1000)
     );
-    const tokenUri = serviceAccount.token_uri || TOKEN_URI_DEFAULT;
-    const response = await fetchImpl(tokenUri, {
+    const response = await fetchImpl(OAUTH_TOKEN_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      // Sin seguir redirecciones: la aserción firmada jamás puede
+      // terminar en un servidor distinto del oficial de Google.
+      redirect: 'error',
       body: new URLSearchParams({
         grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
         assertion
@@ -191,6 +208,7 @@ export async function verifyIntegrityToken({
           'Authorization': 'Bearer ' + accessToken,
           'Content-Type': 'application/json'
         },
+        redirect: 'error',
         body: JSON.stringify({ integrityToken: token })
       }
     );

@@ -202,7 +202,9 @@ compatible con el consentimiento pendiente de M-3.
 - **Credenciales:** la clave de Grok SOLO existe como secreto del
   Worker (`GROK_API_KEY`, `npx wrangler secret put GROK_API_KEY`);
   igual el JSON de la cuenta de servicio de Google que verifica
-  Play Integrity (`GOOGLE_SERVICE_ACCOUNT_JSON`, Etapa 9.7).
+  Play Integrity (`GOOGLE_SERVICE_ACCOUNT_JSON`, Etapa 9.7; el
+  endpoint OAuth está FIJO en `https://oauth2.googleapis.com/token`
+  y el `token_uri` del JSON se ignora y se rechaza si es alterno).
   Prohibido: archivos del repositorio, APK, BuildConfig, GitHub
   Actions, logs o mensajes de error. La clave viaja únicamente en
   la cabecera `Authorization` hacia `api.x.ai` y **nunca** aparece
@@ -291,7 +293,7 @@ npm run validate:dev    # wrangler.dev.toml  (capri-grok-bridge-dev)
 npm run validate:prod   # wrangler.prod.toml (capri-grok-bridge-prod)
 ```
 
-**107 pruebas** (ejecución real verificada) cubren: solicitudes
+**110 pruebas** (ejecución real verificada) cubren: solicitudes
 válidas (incluida la llamada correcta a Grok con `Authorization`),
 JSON malformado, campos fuera de contrato, límites de
 `message`/`history`/`context`, historial excesivo, respuestas
@@ -308,7 +310,11 @@ válido/ausente/manipulado, hash del cuerpo incorrecto, paquete
 incorrecto, app no reconocida, licencia inválida, integridad de
 dispositivo insuficiente, token vencido o futuro, credenciales de
 Google ausentes, error de OAuth y error de Google al decodificar)
-con dependencias simuladas inyectadas (`test/integrity.test.js`).
+con dependencias simuladas inyectadas (`test/integrity.test.js`), y
+la **Corrección de auditoría del OAuth de Google** (endpoint fijado
+en `https://oauth2.googleapis.com/token`, `token_uri` de las
+credenciales ignorado y un destino alterno rechazado, sin
+redirecciones que puedan desviar la aserción firmada).
 
 La validación Wrangler usa la versión **exacta** `wrangler@4.176.0`
 fijada en `devDependencies` y `package-lock.json` (reproducible):

@@ -60,16 +60,37 @@ object CapriIntegrity {
  * (`StandardIntegrityManager`). El proveedor preparado se conserva
  * en memoria durante la sesión y se reutiliza entre solicitudes.
  *
- * TODOS los fallos (preparación, solicitud de token, credenciales
- * del proyecto) devuelven `null`: jamás lanzan a la llamada.
+ * INICIALIZACIÓN DIFERIDA: `StandardIntegrityManager` NO se crea en
+ * el constructor, sino en el primer uso. TODOS los fallos —
+ * inicialización (p. ej. Google Play Services ausente o roto),
+ * preparación del proveedor, solicitud de token o credenciales del
+ * proyecto— se capturan y devuelven `null`: jamás lanzan hacia el
+ * llamador. Sin token válido la solicitud NO se transmite y CAPRI
+ * continúa funcionando con el motor local (LOCAL_ENGINE).
  */
-class PlayIntegrityTokenSource(
-    private val appContext: Context,
-    private val projectNumber: Long
+class PlayIntegrityTokenSource internal constructor(
+    private val projectNumber: Long,
+    /**
+     * Crea el `StandardIntegrityManager`. Inyección para pruebas
+     * (dependencias simuladas); en producción se usa el constructor
+     * público con Context, que delega aquí.
+     */
+    private val managerFactory: () -> StandardIntegrityManager?
 ) : CapriIntegrityTokenSource {
 
-    private val manager: StandardIntegrityManager =
-        IntegrityManagerFactory.createStandard(appContext)
+    constructor(appContext: Context, projectNumber: Long) : this(
+        projectNumber,
+        { IntegrityManagerFactory.createStandard(appContext) }
+    )
+
+    /** DIFERIDO y tolerante a fallos: null si Play Services falla. */
+    private val manager: StandardIntegrityManager? by lazy {
+        try {
+            managerFactory()
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     /** Proveedor preparado, SOLO en memoria (volátil de sesión). */
     @Volatile
@@ -77,12 +98,13 @@ class PlayIntegrityTokenSource(
 
     private fun prepare(): StandardIntegrityManager.StandardIntegrityTokenProvider? {
         provider?.let { return it }
+        val managerLocal = manager ?: return null
         return try {
             val request = StandardIntegrityManager.PrepareIntegrityTokenRequest.builder()
                 .setCloudProjectNumber(projectNumber)
                 .build()
             val prepared = Tasks.await(
-                manager.prepareIntegrityToken(request),
+                managerLocal.prepareIntegrityToken(request),
                 PREPARE_TIMEOUT_SECONDS,
                 TimeUnit.SECONDS
             )

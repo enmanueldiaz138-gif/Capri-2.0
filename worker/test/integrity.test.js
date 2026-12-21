@@ -30,6 +30,7 @@ import {
 import {
   fetchGoogleSimulado,
   payloadValido,
+  SERVICE_ACCOUNT,
   SERVICE_ACCOUNT_JSON,
   AHORA_FIJO
 } from '../test-support/integrity-helpers.mjs';
@@ -289,4 +290,85 @@ test('Play Integrity extra: el hash es reproducible y Base64 URL-safe sin paddin
 
 test('Play Integrity extra: el paquete verificado es com.capri.assistant', () => {
   assert.equal(PACKAGE_NAME, 'com.capri.assistant');
+});
+
+// ── CORRECCIÓN DE AUDITORÍA 1: OAuth de Google ─────────────────
+//
+// El endpoint OAuth es FIJO (https://oauth2.googleapis.com/token):
+// el campo `token_uri` del JSON de credenciales no se usa jamás y
+// un destino alternativo se RECHAZA. La aserción JWT firmada nunca
+// puede enviarse a un servidor distinto del oficial de Google.
+
+test('Corrección 1: un token_uri alternativo en las credenciales se rechaza sin enviar nada', async () => {
+  const fetchImpl = fetchGoogleSimulado();
+  const credencialesDesviadas = JSON.stringify({
+    ...SERVICE_ACCOUNT,
+    token_uri: 'https://evil.example/token'
+  });
+
+  const resultado = await verificar({
+    env: { GOOGLE_SERVICE_ACCOUNT_JSON: credencialesDesviadas },
+    fetchImpl
+  });
+
+  assert.equal(resultado.ok, false);
+  assert.equal(resultado.status, 500);
+  assert.equal(resultado.code, 'internal_error');
+  assert.equal(
+    fetchImpl.llamadas.length,
+    0,
+    'con un destino OAuth alterno no debe emitirse ninguna llamada'
+  );
+});
+
+test('Corrección 1: la aserción firmada solo viaja al endpoint oficial de Google', async () => {
+  const hash = await sha256Base64Url(CUERPO);
+  const fetchImpl = fetchGoogleSimulado({
+    payload: payloadValido({ requestDetails: { requestHash: hash } })
+  });
+
+  // Credenciales con el token_uri oficial (como las reales de Google).
+  const resultado = await verificar({ fetchImpl });
+  assert.deepEqual(resultado, { ok: true });
+
+  const destinos = fetchImpl.llamadas.map((l) => l.url);
+  assert.ok(destinos.length >= 2, 'OAuth + decode');
+  for (const destino of destinos) {
+    assert.ok(
+      destino === SERVICE_ACCOUNT.token_uri ||
+        destino.includes('playintegrity.googleapis.com'),
+      `destino inesperado: ${destino}`
+    );
+    assert.ok(!destino.includes('evil.example'));
+  }
+
+  // La aserción JWT compromete como audiencia el endpoint oficial.
+  const cuerpoOauth = String(fetchImpl.llamadas[0].init.body);
+  const assertion = new URLSearchParams(cuerpoOauth).get('assertion');
+  const payload = JSON.parse(
+    Buffer.from(assertion.split('.')[1], 'base64url').toString('utf8')
+  );
+  assert.equal(payload.aud, 'https://oauth2.googleapis.com/token');
+
+  // Ninguna llamada sigue redirecciones: ni la aserción firmada ni
+  // el access token pueden ser reenviados a otro servidor.
+  for (const llamada of fetchImpl.llamadas) {
+    assert.equal(llamada.init.redirect, 'error');
+  }
+});
+
+test('Corrección 1: un token_uri oficial idéntico al fijado se acepta', async () => {
+  const hash = await sha256Base64Url(CUERPO);
+  const resultado = await verificar({
+    env: {
+      GOOGLE_SERVICE_ACCOUNT_JSON: JSON.stringify({
+        ...SERVICE_ACCOUNT,
+        token_uri: 'https://oauth2.googleapis.com/token'
+      })
+    },
+    fetchImpl: fetchGoogleSimulado({
+      payload: payloadValido({ requestDetails: { requestHash: hash } })
+    })
+  });
+  assert.deepEqual(resultado, { ok: true });
 });

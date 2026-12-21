@@ -201,7 +201,7 @@ cd worker && npm test
   (`CapriValues`, `CapriLearning`, `CapriReasoning`,
   `CapriConversationAnalysis`, `CapriActivity`, núcleo…). Los informes
   quedan en `app/build/reports/tests/`.
-- **Worker (107 pruebas):** validación de solicitudes, límites,
+- **Worker (110 pruebas):** validación de solicitudes, límites,
   seguridad del token, privacidad del contexto, errores y contrato de
   respuesta.
 - **Integración app ↔ Worker (`WorkerIntegrationTest`):** usa el
