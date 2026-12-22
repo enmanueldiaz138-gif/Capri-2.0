@@ -1,8 +1,9 @@
 
 package com.capri.assistant
 
-import android.animation.ValueAnimator
+import android.content.ContentResolver
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
@@ -49,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -117,16 +119,21 @@ fun CapriTheme(content: @Composable () -> Unit) {
 }
 
 /**
- * Animaciones del sistema activas (Escala del animador ≠ 0). Con
- * animaciones desactivadas la interfaz muestra los estados de forma
- * directa, sin transiciones (9.9B-2).
+ * Las animaciones del sistema se consideran activas solo si ninguna de las
+ * escalas de animación del sistema (ventana, transición, animador) está en
+ * cero (9.9B-2: con animaciones desactivadas no se muestra transición).
  */
-private fun systemAnimationsEnabled(): Boolean =
-    ValueAnimator.areAnimationsEnabled()
+private fun systemAnimationsEnabled(resolver: ContentResolver): Boolean {
+    fun scale(name: String): Float = Settings.Global.getFloat(resolver, name, 1f)
+    return scale(Settings.Global.WINDOW_ANIMATION_SCALE) > 0f &&
+        scale(Settings.Global.TRANSITION_ANIMATION_SCALE) > 0f &&
+        scale(Settings.Global.ANIMATOR_DURATION_SCALE) > 0f
+}
 
 /** Transición de ENTRADA de los indicadores (ninguna si no hay animaciones). */
+@Composable
 private fun indicatorEnter(): EnterTransition =
-    if (systemAnimationsEnabled()) {
+    if (systemAnimationsEnabled(LocalContext.current.contentResolver)) {
         fadeIn(tween(CapriPresentation.indicatorMillis(true))) +
             slideInVertically(tween(CapriPresentation.indicatorMillis(true))) { it / 2 }
     } else {
@@ -134,8 +141,9 @@ private fun indicatorEnter(): EnterTransition =
     }
 
 /** Transición de SALIDA de los indicadores (ninguna si no hay animaciones). */
+@Composable
 private fun indicatorExit(): ExitTransition =
-    if (systemAnimationsEnabled()) {
+    if (systemAnimationsEnabled(LocalContext.current.contentResolver)) {
         fadeOut(tween(CapriPresentation.indicatorMillis(true))) +
             slideOutVertically(tween(CapriPresentation.indicatorMillis(true))) { it / 2 }
     } else {
@@ -369,7 +377,7 @@ private fun CapriHeader(
                 .border(1.5.dp, CapriCyan, RoundedCornerShape(14.dp))
                 .background(CapriSurface)
         ) {
-            val animacionesActivas = systemAnimationsEnabled()
+            val animacionesActivas = systemAnimationsEnabled(LocalContext.current.contentResolver)
             Crossfade(
                 targetState = expression,
                 animationSpec = tween(
