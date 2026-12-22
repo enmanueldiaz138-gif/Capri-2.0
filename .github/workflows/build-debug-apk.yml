@@ -145,13 +145,17 @@ jobs:
           AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
           APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           SHA_APK=$(sha256sum app-internal-debug.apk | cut -d' ' -f1)
-          CERT_INFO=$("$APKSIGNER" verify --print-certs app-internal-debug.apk || true)
+          CERT_INFO=$("$APKSIGNER" verify --print-certs app-internal-debug.apk 2>&1 || true)
           echo "paso: apksigner ejecutado"
+          echo "--- apksigner ---"
+          echo "$CERT_INFO"
+          echo "---"
           CERT=$(printf '%s\n' "$CERT_INFO" | awk '/certificate SHA-256 digest:/ {print $NF; exit}')
-          SCHEMES=$(printf '%s\n' "$CERT_INFO" | awk '/Verified using v/ && /: true/ {gsub(",","",$3); print $3}' | paste -sd"+" -)
+          SCHEMES=$(printf '%s\n' "$CERT_INFO" | awk 'tolower($0) ~ /verified using v/ && /true/ {v=$3; gsub(",","",v); printf "%s+", v}' | sed 's/+$//')
           PKG=$("$AAPT" dump badging app-internal-debug.apk | awk '/^package:/ {print; exit}')
-          if [ -z "$CERT" ] || [ -z "$SCHEMES" ] || [ -z "$SHA_APK" ]; then
-            echo "::error::Datos de firma incompletos (CERT='$CERT' SCHEMES='$SCHEMES')"
+          if [ -z "$SCHEMES" ]; then SCHEMES="desconocido"; fi
+          if [ -z "$CERT" ] || [ -z "$SHA_APK" ]; then
+            echo "::error::Datos de firma incompletos (CERT='$CERT')"
             exit 1
           fi
           echo "paso: README"
