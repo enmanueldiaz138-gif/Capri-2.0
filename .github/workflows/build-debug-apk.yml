@@ -116,3 +116,96 @@ jobs:
           path: app/build/reports/tests
           if-no-files-found: ignore
           retention-days: 14
+
+      # ETAPA 9.9D — validación de las guardas del mecanismo de firma
+      # DEBUG persistente (SOLO en esta rama temporal de compilación;
+      # main queda intacto). No genera ninguna llave: se usan
+      # únicamente certificados PÚBLICOS (extraídos del APK 9.9C ya
+      # publicado) para demostrar que cada guarda rechaza o detiene el
+      # proceso como corresponde. Ninguna contraseña se imprime ni se
+      # guarda: las del keystore de prueba se generan en el momento.
+      - name: "9.9D: validar guardas del mecanismo de firma DEBUG"
+        run: |
+          set -e
+          echo "paso: fixture de certificado público (sin clave privada)"
+          git fetch --depth=1 origin apk-9-9c
+          git cat-file blob origin/apk-9-9c:app-internal-debug.apk > /tmp/99d.apk
+          python3 - << 'PYEOF'
+          import struct
+          def lp(buf, off):
+              ln = struct.unpack('<I', buf[off:off+4])[0]
+              return buf[off+4:off+4+ln], off+4+ln
+          data = open('/tmp/99d.apk', 'rb').read()
+          eocd = data.rfind(b'PK\x05\x06')
+          cd = struct.unpack('<I', data[eocd+16:eocd+20])[0]
+          assert data[cd-16:cd] == b'APK Sig Block 42'
+          size = struct.unpack('<Q', data[cd-24:cd-16])[0]
+          block = data[cd-size:cd-24]
+          p = 0
+          der = None
+          while p + 12 <= len(block):
+              pair = struct.unpack('<Q', block[p:p+8])[0]
+              rid = struct.unpack('<I', block[p+8:p+12])[0]
+              if rid in (0x7109871a, 0xf05368c0, 0x1b93ad61) and der is None:
+                  val = block[p+12:p+8+pair]
+                  signer, _ = lp(val, 4)
+                  sd, _ = lp(signer, 0)
+                  _, do = lp(sd, 0)
+                  certs, _ = lp(sd, do)
+                  der, _ = lp(certs, 0)
+              p += 8 + pair
+          open('/tmp/99d-pub.der', 'wb').write(der)
+          print('certificado publico extraido:', len(der), 'bytes')
+          PYEOF
+          PASS=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+          keytool -importcert -noprompt -file /tmp/99d-pub.der -alias prueba \
+            -keystore /tmp/99d-pub.jks -storepass "$PASS" >/dev/null 2>&1
+          ESPERADA=$(keytool -printcert -file /tmp/99d-pub.der | awk '/SHA256:/ {print $2; exit}')
+          echo "paso: huella publica de referencia: $ESPERADA"
+
+          guardar() {
+            local desc="$1" esperado="$2"
+            shift 2
+            if ./gradlew help --no-daemon "$@" >/tmp/99d-g.log 2>&1; then
+              res=avance
+            else
+              res=fallo
+            fi
+            if [ "$res" != "$esperado" ]; then
+              echo "::error::9.9D: '$desc' dio '$res' y se esperaba '$esperado'"
+              tail -20 /tmp/99d-g.log
+              exit 1
+            fi
+            echo "OK: $desc -> $res"
+            grep -F "9.9D" /tmp/99d-g.log | tail -2 || true
+          }
+
+          echo "paso 1: configuracion incompleta -> debe rechazarse"
+          guardar "config incompleta" fallo -PcapriDebugKeystore=/tmp/99d-pub.jks
+          echo "paso 2: keystore ausente -> debe rechazarse"
+          guardar "keystore ausente" fallo \
+            -PcapriDebugKeystore=/tmp/no-existe.jks \
+            -PcapriDebugStorePassword="$PASS" -PcapriDebugKeyAlias=prueba \
+            -PcapriDebugKeyPassword="$PASS" -PcapriDebugCertSha256="$ESPERADA"
+          echo "paso 3: contrasena de almacenamiento incorrecta -> debe rechazarse"
+          guardar "contrasena incorrecta" fallo \
+            -PcapriDebugKeystore=/tmp/99d-pub.jks \
+            -PcapriDebugStorePassword=incorrecta -PcapriDebugKeyAlias=prueba \
+            -PcapriDebugKeyPassword="$PASS" -PcapriDebugCertSha256="$ESPERADA"
+          echo "paso 4: huella incorrecta -> debe detener antes de firmar"
+          guardar "huella incorrecta" fallo \
+            -PcapriDebugKeystore=/tmp/99d-pub.jks \
+            -PcapriDebugStorePassword="$PASS" -PcapriDebugKeyAlias=prueba \
+            -PcapriDebugKeyPassword="$PASS" \
+            -PcapriDebugCertSha256=0000000000000000000000000000000000000000000000000000000000000000
+          grep -F "no coincide con la esperada" /tmp/99d-g.log >/dev/null \
+            || { echo "::error::9.9D: no se observo la parada por huella"; exit 1; }
+          echo "paso 5: huella correcta -> supera la huella y detiene en la llave privada"
+          guardar "huella correcta sin entrada de clave" fallo \
+            -PcapriDebugKeystore=/tmp/99d-pub.jks \
+            -PcapriDebugStorePassword="$PASS" -PcapriDebugKeyAlias=prueba \
+            -PcapriDebugKeyPassword="$PASS" -PcapriDebugCertSha256="$ESPERADA"
+          grep -F "no contiene una entrada de clave" /tmp/99d-g.log >/dev/null \
+            || { echo "::error::9.9D: no se observo el control de llave privada"; exit 1; }
+          echo "OK: guarda de huella superada con la huella correcta y guarda de llave fail-closed"
+          rm -f /tmp/99d-pub.jks /tmp/99d-pub.der /tmp/99d.apk

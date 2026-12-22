@@ -3,6 +3,34 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// ETAPA 9.9D — utilidades de verificación de la firma DEBUG
+// persistente. Solo lectura de datos PÚBLICOS del certificado y
+// comprobación de disponibilidad de la llave privada: nunca se
+// imprimen contraseñas ni contenido del keystore.
+
+fun cargarKeystoreCapri(archivo: java.io.File, claveAlmacen: String): java.security.KeyStore {
+    for (tipo in listOf("PKCS12", "JKS")) {
+        try {
+            val ks = java.security.KeyStore.getInstance(tipo)
+            archivo.inputStream().use { ks.load(it, claveAlmacen.toCharArray()) }
+            return ks
+        } catch (e: Exception) {
+            // Formato o contraseña de almacenamiento no válidos: probar
+            // el siguiente formato sin revelar detalles.
+        }
+    }
+    throw GradleException(
+        "9.9D: el keystore no es legible (¿ruta, formato o contraseña de almacenamiento?)"
+    )
+}
+
+fun huellaCertificadoSha256(ks: java.security.KeyStore, alias: String): String {
+    val certificado = ks.getCertificate(alias)
+        ?: throw GradleException("9.9D: el alias indicado no existe en el keystore")
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(certificado.encoded)
+    return digest.joinToString("") { byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
+}
+
 android {
     namespace = "com.capri.assistant"
     // Etapa 9.8B: API 36 (Android 16), objetivo exigido a las apps
@@ -131,6 +159,82 @@ android {
     val capriUploadKeyPassword: String =
         (project.findProperty("capriUploadKeyPassword") as String?).orEmpty()
 
+    // ETAPA 9.9D — firma DEBUG persistente OPCIONAL para internalDebug.
+    // Identidad de firma estable y exclusiva de pruebas internas, para
+    // que futuras APK de CAPRI Test Interno se actualicen conservando
+    // los datos instalados. Se activa SOLO con estas cinco propiedades
+    // EXTERNAS (p. ej. ~/.gradle/gradle.properties del usuario o
+    // variables ORG_GRADLE_PROJECT_* en un entorno de CI autorizado):
+    //
+    //   capriDebugKeystore=/ruta/absoluta/capri-internal-debug.jks
+    //   capriDebugStorePassword=…
+    //   capriDebugKeyAlias=capri-internal-debug
+    //   capriDebugKeyPassword=…
+    //   capriDebugCertSha256=<huella SHA-256 esperada del certificado>
+    //
+    // Sin ellas el comportamiento es EXACTAMENTE el actual (firma
+    // debug por defecto de AGP). Configuración incompleta = error.
+    // Si la huella del certificado no coincide con la esperada, el
+    // proceso SE DETIENE antes de firmar: nunca se firma con una
+    // identidad distinta de la declarada. Nunca en Git. Nunca se
+    // imprimen contraseñas, contenido del keystore ni datos sensibles.
+    val capriDebugKeystore: String =
+        (project.findProperty("capriDebugKeystore") as String?)?.trim().orEmpty()
+    val capriDebugStorePassword: String =
+        (project.findProperty("capriDebugStorePassword") as String?)?.orEmpty()
+    val capriDebugKeyAlias: String =
+        (project.findProperty("capriDebugKeyAlias") as String?)?.orEmpty()
+    val capriDebugKeyPassword: String =
+        (project.findProperty("capriDebugKeyPassword") as String?)?.orEmpty()
+    val capriDebugCertSha256: String =
+        (project.findProperty("capriDebugCertSha256") as String?)
+            ?.trim()?.replace(":", "")?.replace(" ", "")?.lowercase().orEmpty()
+
+    val capriDebugAlguno =
+        capriDebugKeystore.isNotEmpty() || capriDebugStorePassword.isNotEmpty() ||
+            capriDebugKeyAlias.isNotEmpty() || capriDebugKeyPassword.isNotEmpty() ||
+            capriDebugCertSha256.isNotEmpty()
+    val capriDebugCompleto =
+        capriDebugKeystore.isNotEmpty() && capriDebugStorePassword.isNotEmpty() &&
+            capriDebugKeyAlias.isNotEmpty() && capriDebugKeyPassword.isNotEmpty() &&
+            capriDebugCertSha256.isNotEmpty()
+    if (capriDebugAlguno && !capriDebugCompleto) {
+        throw GradleException(
+            "9.9D: configuración de firma DEBUG persistente incompleta: se " +
+                "requieren las cinco propiedades capriDebug* a la vez. No se " +
+                "firma con identidades implícitas."
+        )
+    }
+    if (capriDebugCompleto) {
+        val archivoCapriDebug = rootProject.file(capriDebugKeystore)
+        if (!archivoCapriDebug.isFile) {
+            throw GradleException(
+                "9.9D: el keystore DEBUG persistente no está disponible en la ruta indicada"
+            )
+        }
+        val ksCapriDebug = cargarKeystoreCapri(archivoCapriDebug, capriDebugStorePassword)
+        val huellaCapriDebug = huellaCertificadoSha256(ksCapriDebug, capriDebugKeyAlias)
+        if (huellaCapriDebug != capriDebugCertSha256) {
+            throw GradleException(
+                "9.9D: la huella del certificado no coincide con la esperada " +
+                    "(esperada=$capriDebugCertSha256, obtenida=$huellaCapriDebug). " +
+                    "Se detiene antes de firmar."
+            )
+        }
+        if (!ksCapriDebug.isKeyEntry(capriDebugKeyAlias)) {
+            throw GradleException(
+                "9.9D: el alias indicado no contiene una entrada de clave privada"
+            )
+        }
+        try {
+            ksCapriDebug.getKey(capriDebugKeyAlias, capriDebugKeyPassword.toCharArray())
+        } catch (e: Exception) {
+            throw GradleException(
+                "9.9D: la llave privada no está disponible (¿contraseña de clave?)"
+            )
+        }
+    }
+
     signingConfigs {
         if (capriUploadKeystore.isNotEmpty()) {
             create("capriUpload") {
@@ -140,6 +244,14 @@ android {
                 keyPassword = capriUploadKeyPassword
             }
         }
+        if (capriDebugCompleto) {
+            create("capriDebug") {
+                storeFile = rootProject.file(capriDebugKeystore)
+                storePassword = capriDebugStorePassword
+                keyAlias = capriDebugKeyAlias
+                keyPassword = capriDebugKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -147,6 +259,17 @@ android {
             // Firma real SOLO con propiedades externas (local).
             if (capriUploadKeystore.isNotEmpty()) {
                 signingConfig = signingConfigs.getByName("capriUpload")
+            }
+        }
+    }
+
+    // ETAPA 9.9D — la identidad persistente se aplica SOLO a
+    // internalDebug: producción, dev y internalRelease quedan
+    // exactamente como están.
+    if (capriDebugCompleto) {
+        applicationVariants.all {
+            if (name == "internalDebug") {
+                signingConfig = signingConfigs.getByName("capriDebug")
             }
         }
     }
