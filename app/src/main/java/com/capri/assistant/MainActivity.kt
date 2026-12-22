@@ -254,6 +254,33 @@ private fun CapriScreen(viewModel: CapriChatViewModel) {
             ) {
                 Text("LIMPIAR SESIÓN", color = CapriCyan, fontSize = 12.sp)
             }
+
+            // Voz (9.9A): TTS local del dispositivo. DESACTIVADA por
+            // defecto; solo lee las respuestas reales de Capri.
+            OutlinedButton(
+                onClick = {
+                    viewModel.voice.setEnabled(!viewModel.voice.enabled.value)
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    if (viewModel.voice.enabled.value) "VOZ: SÍ" else "VOZ: NO",
+                    color = CapriCyan,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        // Indicador de locución y avisos de voz (nunca datos privados).
+        if (viewModel.voice.isSpeaking.value) {
+            Text(
+                "Capri está hablando…",
+                color = CapriCyan,
+                fontSize = 11.sp
+            )
+        }
+        viewModel.voice.warning.value?.let { aviso ->
+            Text(aviso, color = CapriMagenta, fontSize = 11.sp)
         }
     }
 }

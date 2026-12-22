@@ -274,6 +274,24 @@ Este es el eje del proyecto. Reglas verificadas por pruebas automáticas:
 
 ---
 
+## Voz de Capri (TTS local, Etapa 9.9A)
+
+Capri puede leer sus respuestas en voz alta con el **TTS del propio
+dispositivo** (sin servicios externos de voz y sin permisos nuevos):
+
+- **Desactivada por defecto**: se activa con el botón «VOZ» de la
+  interfaz. Preferencia de sesión: no se almacena.
+- **Solo respuestas reales de Capri**: los estados, avisos y notas
+  internas nunca se verbalizan; el texto se lee tal cual se publica,
+  sin modificarse.
+- **Solo voces locales en español**: si el dispositivo no tiene una
+  voz española local (o solo tiene voces que requieren red), Capri
+  permanece en silencio y muestra un aviso. Nunca cambia
+  automáticamente de idioma.
+- **STOP interrumpe la voz** de inmediato; una respuesta nueva
+  sustituye a la locución anterior; no hay locuciones duplicadas.
+- Los recursos TTS se liberan al cerrar el modelo de la vista.
+
 ## Ejecución de pruebas
 
 ```bash
