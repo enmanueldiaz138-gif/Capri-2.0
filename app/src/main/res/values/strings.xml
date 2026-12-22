@@ -3,4 +3,17 @@
     <!-- Etapa 9.5: el nombre visible lo aporta cada variante de
          compilación vía resValue "app_name" en app/build.gradle.kts
          ("CAPRI Dev" en dev, "CAPRI" en production). -->
+
+    <!-- Etapa 9.9B-1: etiquetas de expresión en español (solo
+         presentación; los estados internos no cambian). -->
+    <string name="expression_normal">Normal</string>
+    <string name="expression_happy">Feliz</string>
+    <string name="expression_thinking">Pensando</string>
+    <string name="expression_curious">Curiosa</string>
+    <string name="expression_surprised">Sorprendida</string>
+    <string name="expression_angry">Enojada</string>
+    <string name="avatar_content_description">Expresión de Capri: %1$s</string>
+    <string name="speaking_indicator">Capri está hablando…</string>
+    <string name="waiting_indicator">◈ EN ESPERA…</string>
+    <string name="waiting_indicator_description">Capri está en espera</string>
 </resources>
