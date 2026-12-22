@@ -1,8 +1,8 @@
 
 package com.capri.assistant
 
+import android.animation.ValueAnimator
 import android.os.Bundle
-import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
@@ -121,7 +121,8 @@ fun CapriTheme(content: @Composable () -> Unit) {
  * animaciones desactivadas la interfaz muestra los estados de forma
  * directa, sin transiciones (9.9B-2).
  */
-private fun systemAnimationsEnabled(): Boolean = View.areAnimationsEnabled()
+private fun systemAnimationsEnabled(): Boolean =
+    ValueAnimator.areAnimationsEnabled()
 
 /** Transición de ENTRADA de los indicadores (ninguna si no hay animaciones). */
 private fun indicatorEnter(): EnterTransition =
