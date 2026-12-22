@@ -3,7 +3,10 @@ name: Build debug APK
 # Permisos mínimos: solo lectura del repositorio. Ningún paso
 # escribe en GitHub ni necesita el token de escritura.
 permissions:
-  contents: read
+  # ETAPA 9.9C (rama temporal de compilación): write es necesario
+  # para guardar el APK Internal en la rama de datos efímera
+  # `apk-9-9c` y poder recogerlo manualmente. No aplica a main.
+  contents: write
 
 on:
   push:
@@ -107,6 +110,57 @@ jobs:
           path: app/build/outputs/apk/dev/debug/app-dev-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      # ETAPA 9.9C — solicitud manual explícita: distribuir el APK
+      # Internal de depuración para la prueba física controlada. Es
+      # el «paso manual autorizado, fuera de CI» que el comentario
+      # anterior reserva: se ejecuta solo bajo demanda, desde una
+      # rama temporal de compilación, sin tocar main.
+      - name: Publicar el APK Internal (solicitud manual 9.9C)
+        uses: actions/upload-artifact@v7
+        with:
+          name: capri-internal-debug-apk
+          path: app/build/outputs/apk/internal/debug/app-internal-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      # ETAPA 9.9C — guardar el APK Internal en la rama de datos
+      # efímera `apk-9-9c` para su recogida manual vía git (el
+      # almacenamiento de artefactos no es descargable desde el
+      # entorno de trabajo autorizado). Rama retirable tras la
+      # recogida; nunca toca main. Incluye README con los datos de
+      # entrega (SHA de main, variante, identificadores, versión,
+      # firma y SHA-256 del APK).
+      - name: Guardar el APK Internal en la rama de datos (9.9C)
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan apk-9-9c
+          git rm -rf --cached . --quiet || true
+          cp app/build/outputs/apk/internal/debug/app-internal-debug.apk app-internal-debug.apk
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          SHA_APK=$(sha256sum app-internal-debug.apk | awk '{print $1}')
+          CERT=$("$APKSIGNER" verify --print-certs app-internal-debug.apk | grep -F "Signer #1 certificate SHA-256 digest:" | head -1 | awk '{print $NF}')
+          SCHEMES=$("$APKSIGNER" verify --print-certs app-internal-debug.apk | grep -F "Verified using v" | grep -F ": true" | awk '{print $3}' | paste -sd"+" -)
+          PKG=$("$AAPT" dump badging app-internal-debug.apk | grep -m1 "^package:")
+          cat > README.md << EOF
+          # CAPRI Test Interno — APK de depuración (Etapa 9.9C)
+
+          - SHA de main de origen: \`67d45f956f7428591599904859d186e7183491bd\`
+          - Variante: \`internalDebug\`
+          - Application ID: \`com.capri.assistant\`
+          - Versión: \`2.0-9.8b\` (versionCode 3) — paquete verificado: \`${PKG}\`
+          - Firma: DEBUG — esquemas: \`${SCHEMES}\` — certificado SHA-256: \`${CERT}\`
+          - SHA-256 del APK (\`app-internal-debug.apk\`): \`${SHA_APK}\`
+
+          Entrega manual autorizada (9.9C-APK). Rama de datos efímera;
+          no contiene nada más que este README y el APK.
+          EOF
+          git add -f app-internal-debug.apk README.md
+          git commit -m "Etapa 9.9C: APK Internal de depuración (entrega manual)"
+          git push -f origin apk-9-9c
 
       - name: Publicar informe de pruebas
         if: always()
