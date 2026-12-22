@@ -196,4 +196,77 @@ class CapriPresentationTest {
             actual
         )
     }
+
+    // HALO VISUAL SINCRONIZADO CON LA VOZ (9.9B-4).
+
+    @Test
+    fun haloVisibleSoloMientrasHabla() {
+        // Visible durante la locución…
+        for (animaciones in listOf(true, false)) {
+            assertTrue(
+                CapriPresentation.haloSpec(
+                    isSpeaking = true, animationsEnabled = animaciones
+                ).visible
+            )
+            // …y ausente cuando speaking es falso.
+            assertFalse(
+                CapriPresentation.haloSpec(
+                    isSpeaking = false, animationsEnabled = animaciones
+                ).visible
+            )
+        }
+    }
+
+    @Test
+    fun haloRespetaElModoDeAnimacionesDesactivadas() {
+        // Con animaciones del sistema desactivadas: duración cero en
+        // transición y pulso (halo fijo y directo, sin animación).
+        val sinAnimaciones = CapriPresentation.haloSpec(
+            isSpeaking = true, animationsEnabled = false
+        )
+        assertTrue(sinAnimaciones.visible)
+        assertEquals(0, sinAnimaciones.fadeMillis)
+        assertEquals(0, sinAnimaciones.pulseMillis)
+
+        // Con animaciones: fundido suave (200-300 ms) y pulso sutil.
+        val conAnimaciones = CapriPresentation.haloSpec(
+            isSpeaking = true, animationsEnabled = true
+        )
+        assertTrue(
+            "fundido inesperado: ${conAnimaciones.fadeMillis}",
+            conAnimaciones.fadeMillis in 200..300
+        )
+        assertTrue(
+            "pulso inesperado: ${conAnimaciones.pulseMillis}",
+            conAnimaciones.pulseMillis > conAnimaciones.fadeMillis
+        )
+    }
+
+    @Test
+    fun elHaloYLosIndicadoresNoDejanResiduosEnCambiosRapidos() {
+        val emocion = CapriExpressionState.HAPPY
+        // Cambios rápidos de estado: locución → calma → locución…
+        for (speaking in listOf(true, false, true, true, false)) {
+            val halo = CapriPresentation.haloSpec(
+                isSpeaking = speaking, animationsEnabled = true
+            )
+            val estado = CapriPresentation.resolve(speaking, false, emocion)
+            // Cada paso se deriva SOLO de sus entradas (sin memoria).
+            assertEquals(speaking, halo.visible)
+            assertEquals(speaking, estado.showSpeakingIndicator)
+            assertEquals(
+                CapriPresentation.haloSpec(speaking, true),
+                halo
+            )
+        }
+        // El paso final (sin habla) no deja indicador ni halo.
+        val final = CapriPresentation.resolve(false, false, emocion)
+        assertFalse(final.showSpeakingIndicator)
+        assertFalse(final.showWaitingIndicator)
+        assertFalse(
+            CapriPresentation.haloSpec(
+                isSpeaking = false, animationsEnabled = true
+            ).visible
+        )
+    }
 }

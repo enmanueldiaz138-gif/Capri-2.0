@@ -13,6 +13,25 @@ import com.capri.assistant.expression.CapriExpressionState
 enum class CapriVisualMode { SPEAKING, THINKING, EMOTION }
 
 /**
+ * Especificación del halo visual del avatar (9.9B-4).
+ *
+ * El halo está sincronizado EXCLUSIVAMENTE con `voice.isSpeaking`:
+ * es una señal visual independiente de la emoción y del pensamiento
+ * (no altera la prioridad de presentación de 9.9B-3). Con las
+ * animaciones del sistema desactivadas (o con escala cero) las
+ * duraciones valen 0: el halo aparece y desaparece de forma directa,
+ * sin transición ni pulso.
+ */
+data class CapriHaloSpec(
+    /** true SOLO mientras se está hablando (voice.isSpeaking). */
+    val visible: Boolean,
+    /** Duración del fundido de entrada/salida (ms); 0 sin animación. */
+    val fadeMillis: Int,
+    /** Duración del pulso del brillo (ms); 0 = halo fijo, sin pulso. */
+    val pulseMillis: Int
+)
+
+/**
  * Estado visual resuelto del ciclo de conversación (9.9B-3).
  *
  * Puro: depende SOLO de sus entradas. No guarda memoria de estados
@@ -116,4 +135,22 @@ object CapriPresentation {
             showWaitingIndicator = isWaiting && !isSpeaking
         )
     }
+
+    /**
+     * Resuelve el halo visual del avatar (9.9B-4): visible SOLO
+     * mientras [isSpeaking] (sincronización exclusiva con la voz),
+     * con aparición/desaparición suave y pulso sutil de brillo.
+     *
+     * Con [animationsEnabled] falso (escalas del sistema en cero)
+     * ambas duraciones son 0: el halo se muestra de forma directa y
+     * fija mientras dura la locución, sin ninguna animación.
+     */
+    fun haloSpec(
+        isSpeaking: Boolean,
+        animationsEnabled: Boolean
+    ): CapriHaloSpec = CapriHaloSpec(
+        visible = isSpeaking,
+        fadeMillis = if (animationsEnabled) 200 else 0,
+        pulseMillis = if (animationsEnabled) 1400 else 0
+    )
 }

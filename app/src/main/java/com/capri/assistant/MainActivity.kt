@@ -12,6 +12,9 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -67,6 +70,7 @@ import com.capri.assistant.core.CapriIdentity
 import com.capri.assistant.ai.CapriEngine
 import com.capri.assistant.ai.CapriReplyOrigin
 import com.capri.assistant.ai.EXTERNAL_CONSENT_NOTICE
+import com.capri.assistant.ui.CapriHaloSpec
 import com.capri.assistant.ui.CapriPresentation
 import com.capri.assistant.ui.CapriVisualState
 import java.util.UUID
@@ -149,6 +153,51 @@ private fun indicatorExit(): ExitTransition =
     } else {
         ExitTransition.None
     }
+
+/**
+ * Halo visual del avatar (9.9B-4): aparece SOLO mientras la voz está
+ * locutando (sincronizado exclusivamente con voice.isSpeaking), con
+ * fundido suave y un pulso sutil de brillo. Al dejar de hablar
+ * (incluido STOP) el pulso se detiene de inmediato y el halo se
+ * desvanece; con las animaciones del sistema desactivadas se muestra
+ * fijo y sin transiciones. Sin locución no existe animación alguna.
+ */
+@Composable
+private fun AvatarHalo(spec: CapriHaloSpec, modifier: Modifier = Modifier) {
+    AnimatedVisibility(
+        visible = spec.visible,
+        modifier = modifier,
+        enter = fadeIn(tween(spec.fadeMillis)),
+        exit = fadeOut(tween(spec.fadeMillis))
+    ) {
+        // El pulso SOLO vive mientras se habla: al cesar la voz, la
+        // transición infinita sale de la composición de inmediato y
+        // el anillo queda fijo durante el fundido de salida.
+        val brillo = if (spec.visible && spec.pulseMillis > 0) {
+            val transicion = rememberInfiniteTransition(label = "capri-halo")
+            transicion.animateFloat(
+                initialValue = 0.30f,
+                targetValue = 0.70f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(spec.pulseMillis),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "capri-halo-brillo"
+            ).value
+        } else {
+            0.5f
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .border(
+                    width = 2.dp,
+                    color = CapriCyan.copy(alpha = brillo),
+                    shape = RoundedCornerShape(14.dp)
+                )
+        )
+    }
+}
 
 private fun moodColor(mood: CapriMood?): Color = when (mood) {
     CapriMood.HAPPY -> CapriCyan
@@ -406,7 +455,17 @@ private fun CapriHeader(
                         .fillMaxSize()
                         .padding(6.dp)
                 )
-            }        }
+            }
+
+            // Halo de voz (9.9B-4): SOLO mientras se habla.
+            AvatarHalo(
+                spec = CapriPresentation.haloSpec(
+                    isSpeaking = visual.showSpeakingIndicator,
+                    animationsEnabled = animacionesActivas
+                ),
+                modifier = Modifier.matchParentSize()
+            )
+        }
 
         Spacer(Modifier.width(12.dp))
 

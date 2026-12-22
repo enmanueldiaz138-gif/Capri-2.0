@@ -29,9 +29,11 @@ import java.util.concurrent.Executor
  */
 class CapriVisualStateFlowTest {
 
-    /** Motor falso: habla "para siempre" salvo STOP explícito. */
+    /** Motor falso: habla "para siempre" salvo STOP o fin explícito. */
     private class RecordingEngine : CapriVoiceEngine {
         var stopCalls = 0
+        /** Última locución (utteranceId, callback de fin) capturada. */
+        var ultimaLocucion: Pair<String, (String) -> Unit>? = null
 
         override fun initialize(onResult: (CapriVoiceEngine.Availability) -> Unit) {
             onResult(CapriVoiceEngine.Availability.AVAILABLE)
@@ -41,7 +43,10 @@ class CapriVisualStateFlowTest {
             text: String,
             utteranceId: String,
             onDone: (String) -> Unit
-        ): Boolean = true
+        ): Boolean {
+            ultimaLocucion = utteranceId to onDone
+            return true
+        }
 
         override fun stop() {
             stopCalls++
@@ -220,5 +225,79 @@ class CapriVisualStateFlowTest {
         val estado = visual()
         assertEquals(CapriVisualMode.EMOTION, estado.mode)
         assertEquals(CapriExpressionState.NORMAL, estado.avatarExpression)
+    }
+
+    // HALO VISUAL (9.9B-4): sincronizado exclusivamente con la voz.
+
+    @Test
+    fun stopDesvaneceElHaloDuranteLaLocucion() {
+        val directo = CapriChatViewModel(
+            executor = Executor { it.run() },
+            voiceEngineOverride = engine
+        )
+        directo.voice.setEnabled(true)
+        directo.sendMessage("hola")
+
+        // Locución en curso: halo visible (solo con voice.isSpeaking).
+        assertTrue(directo.voice.isSpeaking.value)
+        assertTrue(
+            CapriPresentation.haloSpec(
+                isSpeaking = directo.voice.isSpeaking.value,
+                animationsEnabled = true
+            ).visible
+        )
+
+        // STOP: la voz cesa al instante y el halo desaparece; el
+        // avatar queda en el estado visual de la emoción vigente.
+        directo.stopActions()
+        assertFalse(directo.voice.isSpeaking.value)
+        assertFalse(
+            CapriPresentation.haloSpec(
+                isSpeaking = directo.voice.isSpeaking.value,
+                animationsEnabled = true
+            ).visible
+        )
+        val estado = CapriPresentation.resolve(
+            isSpeaking = false,
+            isWaiting = directo.isWaiting.value,
+            emotion = directo.expression.value
+        )
+        assertEquals(CapriVisualMode.EMOTION, estado.mode)
+        assertFalse(estado.showSpeakingIndicator)
+    }
+
+    @Test
+    fun laFinalizacionNormalDeLaVozDevuelveElEstadoVisualAnterior() {
+        val directo = CapriChatViewModel(
+            executor = Executor { it.run() },
+            voiceEngineOverride = engine
+        )
+        directo.voice.setEnabled(true)
+        directo.sendMessage("hola")
+
+        assertTrue(directo.voice.isSpeaking.value)
+        val emocion = directo.expression.value
+        val durante = CapriPresentation.resolve(true, false, emocion)
+        assertEquals(CapriVisualMode.SPEAKING, durante.mode)
+        assertTrue(
+            CapriPresentation.haloSpec(
+                isSpeaking = true, animationsEnabled = true
+            ).visible
+        )
+
+        // Finalización NORMAL de la voz (callback de fin de locución,
+        // sin STOP): se recupera el estado visual anterior y el halo
+        // desaparece por completo.
+        val (utteranceId, onDone) = engine.ultimaLocucion!!
+        onDone(utteranceId)
+        assertFalse(directo.voice.isSpeaking.value)
+        val trasFinalizar = CapriPresentation.resolve(false, false, emocion)
+        assertEquals(CapriVisualMode.EMOTION, trasFinalizar.mode)
+        assertEquals(emocion, trasFinalizar.avatarExpression)
+        assertFalse(
+            CapriPresentation.haloSpec(
+                isSpeaking = false, animationsEnabled = true
+            ).visible
+        )
     }
 }
