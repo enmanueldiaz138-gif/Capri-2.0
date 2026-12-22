@@ -1,3 +1,7 @@
+import java.io.File
+import java.security.KeyStore
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -8,10 +12,10 @@ plugins {
 // comprobación de disponibilidad de la llave privada: nunca se
 // imprimen contraseñas ni contenido del keystore.
 
-fun cargarKeystoreCapri(archivo: java.io.File, claveAlmacen: String): java.security.KeyStore {
+fun cargarKeystoreCapri(archivo: File, claveAlmacen: String): KeyStore {
     for (tipo in listOf("PKCS12", "JKS")) {
         try {
-            val ks = java.security.KeyStore.getInstance(tipo)
+            val ks = KeyStore.getInstance(tipo)
             archivo.inputStream().use { ks.load(it, claveAlmacen.toCharArray()) }
             return ks
         } catch (e: Exception) {
@@ -24,11 +28,11 @@ fun cargarKeystoreCapri(archivo: java.io.File, claveAlmacen: String): java.secur
     )
 }
 
-fun huellaCertificadoSha256(ks: java.security.KeyStore, alias: String): String {
+fun huellaCertificadoSha256(ks: KeyStore, alias: String): String {
     val certificado = ks.getCertificate(alias)
         ?: throw GradleException("9.9D: el alias indicado no existe en el keystore")
-    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(certificado.encoded)
-    return digest.joinToString("") { byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
+    val digest = MessageDigest.getInstance("SHA-256").digest(certificado.encoded)
+    return digest.joinToString("") { byte: Byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
 }
 
 android {
@@ -181,11 +185,11 @@ android {
     val capriDebugKeystore: String =
         (project.findProperty("capriDebugKeystore") as String?)?.trim().orEmpty()
     val capriDebugStorePassword: String =
-        (project.findProperty("capriDebugStorePassword") as String?)?.orEmpty()
+        (project.findProperty("capriDebugStorePassword") as String?).orEmpty()
     val capriDebugKeyAlias: String =
-        (project.findProperty("capriDebugKeyAlias") as String?)?.orEmpty()
+        (project.findProperty("capriDebugKeyAlias") as String?).orEmpty()
     val capriDebugKeyPassword: String =
-        (project.findProperty("capriDebugKeyPassword") as String?)?.orEmpty()
+        (project.findProperty("capriDebugKeyPassword") as String?).orEmpty()
     val capriDebugCertSha256: String =
         (project.findProperty("capriDebugCertSha256") as String?)
             ?.trim()?.replace(":", "")?.replace(" ", "")?.lowercase().orEmpty()
@@ -264,12 +268,21 @@ android {
     }
 
     // ETAPA 9.9D — la identidad persistente se aplica SOLO a
-    // internalDebug: producción, dev y internalRelease quedan
-    // exactamente como están.
+    // internalDebug (asignación por variante mediante el setter
+    // heredado de AGP: la API de variantes en Kotlin expone la
+    // propiedad como de solo lectura). Producción, dev y
+    // internalRelease quedan exactamente como están. Si el runtime
+    // de AGP no expusiera el setter, se DETIENE antes de firmar:
+    // nunca se firma con una identidad distinta de la declarada.
     if (capriDebugCompleto) {
         applicationVariants.all {
             if (name == "internalDebug") {
-                signingConfig = signingConfigs.getByName("capriDebug")
+                val setter = javaClass.methods.firstOrNull { metodo ->
+                    metodo.name == "setSigningConfig" && metodo.parameterCount == 1
+                } ?: throw GradleException(
+                    "9.9D: no se pudo asociar la firma persistente a internalDebug"
+                )
+                setter.invoke(this, signingConfigs.getByName("capriDebug"))
             }
         }
     }
