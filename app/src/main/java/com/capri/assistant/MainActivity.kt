@@ -2,8 +2,18 @@
 package com.capri.assistant
 
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +50,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -51,6 +66,7 @@ import com.capri.assistant.ai.CapriEngine
 import com.capri.assistant.ai.CapriReplyOrigin
 import com.capri.assistant.ai.EXTERNAL_CONSENT_NOTICE
 import com.capri.assistant.expression.CapriExpressionState
+import com.capri.assistant.ui.CapriPresentation
 import java.util.UUID
 
 /**
@@ -99,6 +115,31 @@ fun CapriTheme(content: @Composable () -> Unit) {
         content = content
     )
 }
+
+/**
+ * Animaciones del sistema activas (Escala del animador ≠ 0). Con
+ * animaciones desactivadas la interfaz muestra los estados de forma
+ * directa, sin transiciones (9.9B-2).
+ */
+private fun systemAnimationsEnabled(): Boolean = View.areAnimationsEnabled()
+
+/** Transición de ENTRADA de los indicadores (ninguna si no hay animaciones). */
+private fun indicatorEnter(): EnterTransition =
+    if (systemAnimationsEnabled()) {
+        fadeIn(tween(CapriPresentation.indicatorMillis(true))) +
+            slideInVertically(tween(CapriPresentation.indicatorMillis(true))) { it / 2 }
+    } else {
+        EnterTransition.None
+    }
+
+/** Transición de SALIDA de los indicadores (ninguna si no hay animaciones). */
+private fun indicatorExit(): ExitTransition =
+    if (systemAnimationsEnabled()) {
+        fadeOut(tween(CapriPresentation.indicatorMillis(true))) +
+            slideOutVertically(tween(CapriPresentation.indicatorMillis(true))) { it / 2 }
+    } else {
+        ExitTransition.None
+    }
 
 private fun moodColor(mood: CapriMood?): Color = when (mood) {
     CapriMood.HAPPY -> CapriCyan
@@ -272,15 +313,37 @@ private fun CapriScreen(viewModel: CapriChatViewModel) {
         }
 
         // Indicador de locución y avisos de voz (nunca datos privados).
-        if (viewModel.voice.isSpeaking.value) {
+        // Semántica accesible: liveRegion PAUSADA (solo anuncia cambios
+        // de estos indicadores puntuales, evitando anuncios excesivos).
+        AnimatedVisibility(
+            visible = viewModel.voice.isSpeaking.value,
+            enter = indicatorEnter(),
+            exit = indicatorExit()
+        ) {
             Text(
-                "Capri está hablando…",
+                stringResource(R.string.speaking_indicator),
                 color = CapriCyan,
-                fontSize = 11.sp
+                fontSize = 11.sp,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                }
             )
         }
-        viewModel.voice.warning.value?.let { aviso ->
-            Text(aviso, color = CapriMagenta, fontSize = 11.sp)
+        AnimatedVisibility(
+            visible = viewModel.voice.warning.value != null,
+            enter = indicatorEnter(),
+            exit = indicatorExit()
+        ) {
+            viewModel.voice.warning.value?.let { aviso ->
+                Text(
+                    aviso,
+                    color = CapriMagenta,
+                    fontSize = 11.sp,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    }
+                )
+            }
         }
     }
 }
@@ -305,16 +368,27 @@ private fun CapriHeader(
                 .border(1.5.dp, CapriCyan, RoundedCornerShape(14.dp))
                 .background(CapriSurface)
         ) {
-            Image(
-                painter = painterResource(
-                    id = viewModel.core.getExpressionImage(expression)
+            val animacionesActivas = systemAnimationsEnabled()
+            Crossfade(
+                targetState = expression,
+                animationSpec = tween(
+                    CapriPresentation.avatarCrossfadeMillis(animacionesActivas)
                 ),
-                contentDescription = "Expresión de Capri: ${expression.name}",
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(6.dp)
-            )
-        }
+                label = "capri-avatar"
+            ) { estado ->
+                Image(
+                    painter = painterResource(
+                        id = viewModel.core.getExpressionImage(estado)
+                    ),
+                    contentDescription = stringResource(
+                        R.string.avatar_content_description,
+                        stringResource(CapriPresentation.expressionLabel(estado))
+                    ),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(6.dp)
+                )
+            }        }
 
         Spacer(Modifier.width(12.dp))
 
@@ -339,7 +413,7 @@ private fun CapriHeader(
         }
 
         Text(
-            text = expression.name,
+            text = stringResource(CapriPresentation.expressionLabel(expression)),
             color = CapriDim,
             fontSize = 11.sp,
             textAlign = TextAlign.End
@@ -389,11 +463,20 @@ private fun EngineConsentPanel(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )
-            if (waiting) {
+            AnimatedVisibility(
+                visible = waiting,
+                enter = indicatorEnter(),
+                exit = indicatorExit()
+            ) {
+                val descripcionEspera =
+                    stringResource(R.string.waiting_indicator_description)
                 Text(
-                    text = "◈ EN ESPERA…",
+                    text = stringResource(R.string.waiting_indicator),
                     color = CapriDim,
-                    fontSize = 11.sp
+                    fontSize = 11.sp,
+                    modifier = Modifier.semantics {
+                        contentDescription = descripcionEspera
+                    }
                 )
             }
         }
