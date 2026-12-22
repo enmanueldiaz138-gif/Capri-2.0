@@ -120,13 +120,8 @@ class AndroidTtsEngine(context: Context) : CapriVoiceEngine {
         if (chosenVoice == null && availability() != CapriVoiceEngine.Availability.AVAILABLE) {
             return false
         }
-        return try {
-            slot.register(utteranceId, onDone)
-            val code = motor.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-            code == TextToSpeech.SUCCESS
-        } catch (_: Exception) {
-            slot.clear()
-            false
+        return solicitarLocucion(slot, utteranceId, onDone, TextToSpeech.SUCCESS) {
+            motor.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         }
     }
 
@@ -151,4 +146,35 @@ class AndroidTtsEngine(context: Context) : CapriVoiceEngine {
         // Tras la liberación no se invoca ningún callback más.
         slot.clear()
     }
+}
+
+/**
+ * SOLICITUD DE LOCUCIÓN (O-1).
+ *
+ * Registra el callback de [utteranceId] en [slot], ejecuta
+ * [solicitud] y, si el código devuelto no es [codigoExitoso],
+ * retira SELECTIVAMENTE el callback de esa locución sin invocarlo:
+ * nunca queda retenido ni se toca el de una locución posterior. Una
+ * excepción de [solicitud] hace lo mismo. No añade monitores: la
+ * única exclusión es la de [DoneCallbackSlot].
+ */
+internal fun solicitarLocucion(
+    slot: DoneCallbackSlot,
+    utteranceId: String,
+    onDone: (String) -> Unit,
+    codigoExitoso: Int,
+    solicitud: () -> Int
+): Boolean {
+    slot.register(utteranceId, onDone)
+    val code = try {
+        solicitud()
+    } catch (_: Exception) {
+        slot.clear(utteranceId)
+        return false
+    }
+    if (code != codigoExitoso) {
+        slot.clear(utteranceId)
+        return false
+    }
+    return true
 }

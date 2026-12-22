@@ -46,7 +46,21 @@ internal class DoneCallbackSlot(internal val lock: Any = Any()) {
         return true
     }
 
-    /** Limpia sin invocar (fallo de solicitud o liberación). */
+    /**
+     * Limpieza SELECTIVA sin invocar: solo retira el callback si
+     * [utteranceId] es la locución vigente. Una locución posterior
+     * jamás se ve afectada (O-1).
+     */
+    fun clear(utteranceId: String) {
+        synchronized(lock) {
+            if (utteranceId == this.utteranceId) {
+                callback = null
+                this.utteranceId = null
+            }
+        }
+    }
+
+    /** Limpieza total sin invocar (fallo de solicitud o liberación). */
     fun clear() {
         synchronized(lock) {
             callback = null
