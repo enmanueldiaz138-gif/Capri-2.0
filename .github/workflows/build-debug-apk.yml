@@ -133,31 +133,42 @@ jobs:
       # firma y SHA-256 del APK).
       - name: Guardar el APK Internal en la rama de datos (9.9C)
         run: |
-          set -euo pipefail
+          set -e
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "paso: rama huérfana"
           git checkout --orphan apk-9-9c
           git rm -rf --cached . --quiet || true
+          echo "paso: copiar APK"
           cp app/build/outputs/apk/internal/debug/app-internal-debug.apk app-internal-debug.apk
+          echo "paso: datos del APK"
           AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
           APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          SHA_APK=$(sha256sum app-internal-debug.apk | awk '{print $1}')
-          CERT=$("$APKSIGNER" verify --print-certs app-internal-debug.apk | grep -F "Signer #1 certificate SHA-256 digest:" | head -1 | awk '{print $NF}')
-          SCHEMES=$("$APKSIGNER" verify --print-certs app-internal-debug.apk | grep -F "Verified using v" | grep -F ": true" | awk '{print $3}' | paste -sd"+" -)
-          PKG=$("$AAPT" dump badging app-internal-debug.apk | grep -m1 "^package:")
-          cat > README.md << EOF
-          # CAPRI Test Interno — APK de depuración (Etapa 9.9C)
-
-          - SHA de main de origen: \`67d45f956f7428591599904859d186e7183491bd\`
-          - Variante: \`internalDebug\`
-          - Application ID: \`com.capri.assistant\`
-          - Versión: \`2.0-9.8b\` (versionCode 3) — paquete verificado: \`${PKG}\`
-          - Firma: DEBUG — esquemas: \`${SCHEMES}\` — certificado SHA-256: \`${CERT}\`
-          - SHA-256 del APK (\`app-internal-debug.apk\`): \`${SHA_APK}\`
-
-          Entrega manual autorizada (9.9C-APK). Rama de datos efímera;
-          no contiene nada más que este README y el APK.
-          EOF
+          SHA_APK=$(sha256sum app-internal-debug.apk | cut -d' ' -f1)
+          CERT_INFO=$("$APKSIGNER" verify --print-certs app-internal-debug.apk || true)
+          echo "paso: apksigner ejecutado"
+          CERT=$(printf '%s\n' "$CERT_INFO" | awk '/certificate SHA-256 digest:/ {print $NF; exit}')
+          SCHEMES=$(printf '%s\n' "$CERT_INFO" | awk '/Verified using v/ && /: true/ {gsub(",","",$3); print $3}' | paste -sd"+" -)
+          PKG=$("$AAPT" dump badging app-internal-debug.apk | awk '/^package:/ {print; exit}')
+          if [ -z "$CERT" ] || [ -z "$SCHEMES" ] || [ -z "$SHA_APK" ]; then
+            echo "::error::Datos de firma incompletos (CERT='$CERT' SCHEMES='$SCHEMES')"
+            exit 1
+          fi
+          echo "paso: README"
+          {
+            echo "# CAPRI Test Interno — APK de depuración (Etapa 9.9C)"
+            echo ""
+            echo "- SHA de main de origen: \`67d45f956f7428591599904859d186e7183491bd\`"
+            echo "- Variante: \`internalDebug\`"
+            echo "- Application ID: \`com.capri.assistant\`"
+            echo "- Versión: \`2.0-9.8b\` (versionCode 3) — paquete verificado: \`${PKG}\`"
+            echo "- Firma: DEBUG — esquemas: \`${SCHEMES}\` — certificado SHA-256: \`${CERT}\`"
+            echo "- SHA-256 del APK (\`app-internal-debug.apk\`): \`${SHA_APK}\`"
+            echo ""
+            echo "Entrega manual autorizada (9.9C-APK). Rama de datos efímera;"
+            echo "no contiene nada más que este README y el APK."
+          } > README.md
+          echo "paso: commit y push"
           git add -f app-internal-debug.apk README.md
           git commit -m "Etapa 9.9C: APK Internal de depuración (entrega manual)"
           git push -f origin apk-9-9c
