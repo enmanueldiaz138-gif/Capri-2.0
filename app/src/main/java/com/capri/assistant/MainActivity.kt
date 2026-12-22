@@ -67,8 +67,8 @@ import com.capri.assistant.core.CapriIdentity
 import com.capri.assistant.ai.CapriEngine
 import com.capri.assistant.ai.CapriReplyOrigin
 import com.capri.assistant.ai.EXTERNAL_CONSENT_NOTICE
-import com.capri.assistant.expression.CapriExpressionState
 import com.capri.assistant.ui.CapriPresentation
+import com.capri.assistant.ui.CapriVisualState
 import java.util.UUID
 
 /**
@@ -203,6 +203,14 @@ private fun CapriScreen(viewModel: CapriChatViewModel) {
     val input = remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
+    // Estado visual resuelto (9.9B-3): prioridad habla > pensamiento
+    // > emoción, derivado de los estados vigentes del ViewModel.
+    val visual = CapriPresentation.resolve(
+        isSpeaking = viewModel.voice.isSpeaking.value,
+        isWaiting = waiting,
+        emotion = expression
+    )
+
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.size - 1)
@@ -217,7 +225,7 @@ private fun CapriScreen(viewModel: CapriChatViewModel) {
     ) {
         CapriHeader(
             viewModel = viewModel,
-            expression = expression,
+            visual = visual,
             status = status
         )
 
@@ -225,7 +233,7 @@ private fun CapriScreen(viewModel: CapriChatViewModel) {
 
         EngineConsentPanel(
             engine = engine,
-            waiting = waiting,
+            waiting = visual.showWaitingIndicator,
             consent = consent,
             available = viewModel.externalAvailable,
             onGrant = { viewModel.grantExternalConsent() },
@@ -325,7 +333,7 @@ private fun CapriScreen(viewModel: CapriChatViewModel) {
         // Semántica accesible: liveRegion PAUSADA (solo anuncia cambios
         // de estos indicadores puntuales, evitando anuncios excesivos).
         AnimatedVisibility(
-            visible = viewModel.voice.isSpeaking.value,
+            visible = visual.showSpeakingIndicator,
             enter = indicatorEnter(),
             exit = indicatorExit()
         ) {
@@ -362,14 +370,15 @@ private fun CapriScreen(viewModel: CapriChatViewModel) {
 @Composable
 private fun CapriHeader(
     viewModel: CapriChatViewModel,
-    expression: CapriExpressionState,
+    visual: CapriVisualState,
     status: String
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // La expresión visual la decide el núcleo (CapriCore).
+        // La expresión visual la decide el núcleo (CapriCore); la
+        // espera muestra THINKING sin tocar la emoción (9.9B-3).
         Box(
             modifier = Modifier
                 .size(84.dp)
@@ -379,7 +388,7 @@ private fun CapriHeader(
         ) {
             val animacionesActivas = systemAnimationsEnabled(LocalContext.current.contentResolver)
             Crossfade(
-                targetState = expression,
+                targetState = visual.avatarExpression,
                 animationSpec = tween(
                     CapriPresentation.avatarCrossfadeMillis(animacionesActivas)
                 ),
@@ -422,7 +431,7 @@ private fun CapriHeader(
         }
 
         Text(
-            text = stringResource(CapriPresentation.expressionLabel(expression)),
+            text = stringResource(CapriPresentation.expressionLabel(visual.avatarExpression)),
             color = CapriDim,
             fontSize = 11.sp,
             textAlign = TextAlign.End
