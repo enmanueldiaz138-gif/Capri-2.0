@@ -259,9 +259,7 @@ android {
             onVariants(selector().all()) { variante ->
                 if (variante.name == "internalDebug") {
                     try {
-                        val destino = variante.signingConfig ?: throw GradleException(
-                            "la variante no expone signingConfig en la API de AGP"
-                        )
+                        val destino = variante.signingConfig
                         destino.setConfig(signingConfigs.getByName("capriDebug"))
                     } catch (e: Exception) {
                         errorAsociacionCapriDebug =
@@ -271,7 +269,6 @@ android {
                 }
             }
         }
-    }
     }
 
     // ETAPA 9.9D-REF (M-2) — validación diferida y acotada: solo cuando
