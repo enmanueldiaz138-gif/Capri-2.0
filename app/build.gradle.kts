@@ -1,6 +1,8 @@
 import java.io.File
 import java.security.KeyStore
 import java.security.MessageDigest
+import org.gradle.api.Action
+import org.gradle.api.execution.TaskExecutionGraph
 
 plugins {
     id("com.android.application")
@@ -299,8 +301,8 @@ android {
     // ETAPA 9.9D-REF (M-2) — validación diferida y acotada: solo cuando
     // la ejecución va a firmar internalDebug (tareas de empaquetado,
     // firma, validación de firma, instalación o bundle de esa variante).
-    gradle.taskGraph.whenReady { grafo ->
-        val firmaraInternalDebug = grafo.allTasks.any { tarea ->
+    gradle.taskGraph.whenReady(Action<TaskExecutionGraph> { grafo ->
+        val firmaraInternalDebug = grafo.allTasks.any { tarea: org.gradle.api.Task ->
             Regex("^(package|validateSigning|sign|assemble|bundle|install).*InternalDebug$")
                 .matches(tarea.name)
         }
@@ -343,7 +345,7 @@ android {
                 }
             }
         }
-    }
+    })
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
