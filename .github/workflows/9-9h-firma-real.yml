@@ -1,0 +1,196 @@
+name: "9.9H firma debug persistente internalDebug (temporal; sin publicar APK)"
+
+# ETAPA 9.9H — integración de la llave real capri-internal-debug en
+# GitHub Actions, EXCLUSIVAMENTE para internalDebug.
+# - Rama TEMPORAL stage/9-9h-firma-real, creada desde main@67d45f9.
+# - NO crea secretos: solo LEE los cinco secretos si el usuario los
+#   ha configurado; si faltan, la compilación protegida se DETIENE
+#   sin compilar ni firmar y sin revelar información (fail-closed).
+# - El keystore se decodifica ÚNICAMENTE dentro del runner efímero y
+#   se destruye en la limpieza if: always().
+# - NO imprime secretos, contraseñas, contenido del keystore ni
+#   variables sensibles.
+# - Validación fail-closed de la huella SHA-256 (mecanismo 9.9D-REF).
+# - Dev y Production se compilan de forma independiente y se verifica
+#   que NO usan la llave persistente.
+# - NO publica APK/AAB ni ningún artefacto. main no se modifica.
+#   Sin merges. Sin despliegues. Sin Grok.
+
+on:
+  push:
+    branches: [stage/9-9h-firma-real]
+
+permissions:
+  contents: read
+
+env:
+  HUELLA_ESPERADA: "92bd940f557e600d16ccf88c795b614b83a0b8fbf8c53e68e75d9570cbb56174"
+  ALIAS_ESPERADO: "capri-internal-debug"
+
+jobs:
+  independencia-dev-production:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v7
+
+      - name: Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Validar Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v6
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Plataforma Android 36
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Permisos del wrapper
+        run: chmod +x gradlew
+
+      - name: Compilar Dev y Production SIN secretos (independencia)
+        run: |
+          set -euo pipefail
+          echo "9.9H/independencia: este job NO define ningun secreto ni ninguna propiedad capriDebug*"
+          ./gradlew assembleDevDebug assembleProductionDebug --no-daemon --stacktrace
+
+      - name: Verificar que Dev y Production NO usan la llave persistente
+        run: |
+          set -euo pipefail
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          huella_apk() { "$APKSIGNER" verify --print-certs "$1" 2>/dev/null | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}'; }
+          H_DEV=$(huella_apk app/build/outputs/apk/dev/debug/app-dev-debug.apk)
+          H_PROD=$(huella_apk app/build/outputs/apk/production/debug/app-production-debug.apk)
+          echo "huella publica dev: $H_DEV"
+          echo "huella publica production: $H_PROD"
+          [ -n "$H_DEV" ] && [ -n "$H_PROD" ] || { echo "::error::9.9H: no se pudo leer la firma de alguna APK"; exit 1; }
+          if [ "$H_DEV" = "$HUELLA_ESPERADA" ] || [ "$H_PROD" = "$HUELLA_ESPERADA" ]; then
+            echo "::error::9.9H: una variante que no es internalDebug usa la llave persistente"; exit 1
+          fi
+          echo "OK: dev y production compilan sin secretos y NO usan la llave persistente (independencia verificada)"
+
+      - name: "Limpieza (if: always())"
+        if: always()
+        run: |
+          rm -rf app/build/outputs/apk 2>/dev/null || true
+          echo "limpieza: APK eliminadas del runner; ningun artefacto publicado"
+
+  firma-internal-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v7
+
+      - name: Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Validar Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v6
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Plataforma Android 36
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Permisos del wrapper
+        run: chmod +x gradlew
+
+      - name: "9.9H: validar los cinco secretos (fail-closed, sin revelar informacion)"
+        env:
+          KS_B64: ${{ secrets.CAPRI_DEBUG_KEYSTORE_B64 }}
+          STORE_PASS: ${{ secrets.CAPRI_DEBUG_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.CAPRI_DEBUG_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.CAPRI_DEBUG_KEY_PASSWORD }}
+          CERT_SHA: ${{ secrets.CAPRI_DEBUG_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          FALTAN=""
+          [ -n "$KS_B64" ] || FALTAN="$FALTAN CAPRI_DEBUG_KEYSTORE_B64"
+          [ -n "$STORE_PASS" ] || FALTAN="$FALTAN CAPRI_DEBUG_STORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ] || FALTAN="$FALTAN CAPRI_DEBUG_KEY_ALIAS"
+          [ -n "$KEY_PASS" ] || FALTAN="$FALTAN CAPRI_DEBUG_KEY_PASSWORD"
+          [ -n "$CERT_SHA" ] || FALTAN="$FALTAN CAPRI_DEBUG_CERT_SHA256"
+          if [ -n "$FALTAN" ]; then
+            echo "9.9H: condicion documentada — los secretos todavia NO estan configurados en el repositorio."
+            echo "9.9H: faltan los siguientes secretos (solo se indican NOMBRES, ningun valor):$FALTAN"
+            echo "::error::9.9H: la compilacion protegida se DETIENE sin compilar ni firmar internalDebug y sin revelar informacion. Configure los cinco secretos desde su tablet (procedimiento 9.9G 3.3 / informe 9.9H) y vuelva a ejecutar este workflow."
+            exit 1
+          fi
+          echo "OK: los cinco secretos estan configurados (sus valores se validan a continuacion sin imprimirlos)"
+          echo "::add-mask::$STORE_PASS"
+          echo "::add-mask::$KEY_PASS"
+          echo "::add-mask::$KS_B64"
+          ALIAS_NORM=$(printf '%s' "$KEY_ALIAS" | tr -d '[:space:]')
+          if [ "$ALIAS_NORM" != "$ALIAS_ESPERADO" ]; then
+            echo "::error::9.9H: CAPRI_DEBUG_KEY_ALIAS no tiene el valor esperado (capri-internal-debug). Corrijalo en Settings > Secrets and variables > Actions. (El valor pegado no se muestra.)"; exit 1
+          fi
+          echo "OK: alias correcto (no se muestra; coincide con el esperado)"
+          HUELLA_NORM=$(printf '%s' "$CERT_SHA" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
+          if [ "$HUELLA_NORM" != "$HUELLA_ESPERADA" ]; then
+            echo "::error::9.9H: CAPRI_DEBUG_CERT_SHA256 no coincide con la huella publica esperada ($HUELLA_ESPERADA). Este valor es publico; corrijalo en Settings > Secrets and variables > Actions."; exit 1
+          fi
+          echo "OK: la huella declarada en el secreto coincide con la publica esperada ($HUELLA_ESPERADA)"
+          umask 077
+          KS="$RUNNER_TEMP/capri-internal-debug.jks"
+          if ! printf '%s' "$KS_B64" | tr -d '[:space:]' | base64 -d > "$KS" 2>/dev/null; then
+            echo "::error::9.9H: CAPRI_DEBUG_KEYSTORE_B64 no es base64 valido (el valor no se muestra)"; exit 1
+          fi
+          chmod 600 "$KS"
+          [ -s "$KS" ] || { echo "::error::9.9H: el keystore decodificado esta vacio (el valor no se muestra)"; exit 1; }
+          if ! keytool -list -keystore "$KS" -storepass "$STORE_PASS" -alias "$ALIAS_ESPERADO" >/dev/null 2>&1; then
+            echo "::error::9.9H: el keystore no es legible con los secretos proporcionados (formato, contrasena de almacenamiento o alias incorrectos). No se revelan detalles."; exit 1
+          fi
+          echo "OK: keystore decodificado dentro del runner efimero y legible con los secretos (nada impreso)"
+          {
+            echo "ORG_GRADLE_PROJECT_capriDebugKeystore=$KS"
+            echo "ORG_GRADLE_PROJECT_capriDebugStorePassword=$STORE_PASS"
+            echo "ORG_GRADLE_PROJECT_capriDebugKeyAlias=$ALIAS_ESPERADO"
+            echo "ORG_GRADLE_PROJECT_capriDebugKeyPassword=$KEY_PASS"
+            echo "ORG_GRADLE_PROJECT_capriDebugCertSha256=$HUELLA_ESPERADA"
+          } >> "$GITHUB_ENV"
+          echo "OK: propiedades ORG_GRADLE_PROJECT_* exportadas para los pasos siguientes (valores no mostrados)"
+
+      - name: "9.9H: compilar SOLO internalDebug con la llave persistente (fail-closed)"
+        run: |
+          set -euo pipefail
+          echo "9.9H: compilando unicamente internalDebug mediante el mecanismo 9.9D-REF (incluye validacion fail-closed de la huella SHA-256 antes de firmar)"
+          ./gradlew assembleInternalDebug --no-daemon --stacktrace
+
+      - name: "9.9H: verificar huella del APK internalDebug y aislamiento con secretos presentes"
+        run: |
+          set -euo pipefail
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          huella_apk() { "$APKSIGNER" verify --print-certs "$1" 2>/dev/null | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}'; }
+          H_INT=$(huella_apk app/build/outputs/apk/internal/debug/app-internal-debug.apk)
+          echo "huella publica internalDebug: $H_INT"
+          if [ "$H_INT" != "$HUELLA_ESPERADA" ]; then
+            echo "::error::9.9H: la huella del APK internalDebug no es la esperada (fail-closed)"; exit 1
+          fi
+          echo "OK: internalDebug firmada con la llave real capri-internal-debug (huella exacta)"
+          ./gradlew assembleDevDebug assembleProductionDebug --no-daemon --stacktrace
+          H_DEV=$(huella_apk app/build/outputs/apk/dev/debug/app-dev-debug.apk)
+          H_PROD=$(huella_apk app/build/outputs/apk/production/debug/app-production-debug.apk)
+          echo "huella publica dev (con secretos en el entorno): $H_DEV"
+          echo "huella publica production (con secretos en el entorno): $H_PROD"
+          if [ "$H_DEV" = "$HUELLA_ESPERADA" ] || [ "$H_PROD" = "$HUELLA_ESPERADA" ]; then
+            echo "::error::9.9H: la llave persistente se filtro a una variante que no es internalDebug"; exit 1
+          fi
+          echo "OK: aislamiento verificado tambien con los secretos presentes en el entorno"
+
+      - name: "Limpieza del material sensible (if: always())"
+        if: always()
+        run: |
+          KS="$RUNNER_TEMP/capri-internal-debug.jks"
+          shred -u "$KS" 2>/dev/null || rm -f "$KS" 2>/dev/null || true
+          rm -rf app/build/outputs/apk 2>/dev/null || true
+          echo "limpieza always(): keystore temporal destruido y APK eliminadas del runner; ningun artefacto publicado; ningun secreto impreso"
