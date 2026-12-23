@@ -244,60 +244,34 @@ android {
     }
 
     // ETAPA 9.9D-REF (I-1) — la identidad persistente se aplica SOLO a
-    // internalDebug. La API de variantes de AGP 8.9.2 expone la
-    // propiedad como de solo lectura en Kotlin (sin setter público
-    // tipado), por lo que la asociación usa el setter heredado del
-    // runtime de AGP vía reflexión, ENDURECIDA con:
-    //   1) comprobación del tipo de parámetro compatible; y
-    //   2) LECTURA DE VUELTA: tras invocar, se relee la firma de la
-    //      variante y se confirma que es la identidad declarada (misma
-    //      instancia, o mismo fichero+alias). Si no se confirma, se
-    //      registra el error y el proceso SE DETIENE antes de firmar:
-    //      nunca se firma con una identidad distinta de la declarada.
-    // Si el setter no existiera, el error queda diferido (M-2) y solo
-    // detiene las compilaciones que van a firmar internalDebug.
+    // internalDebug mediante la API PÚBLICA de variantes de AGP 8.9.2
+    // (androidComponents.onVariants + Variant.signingConfig.setConfig):
+    // asociación TIPADA, SIN reflexión. La verificación definitiva de
+    // que la firma se aplica de verdad es la huella del certificado de
+    // la APK resultante (guarda 9 del workflow, con llave de PRUEBA
+    // controlada). Si la variante no expusiera signingConfig, el error
+    // queda diferido (M-2): solo detiene las compilaciones que van a
+    // firmar internalDebug, nunca internalRelease ni producción. Nunca
+    // se firma con una identidad distinta de la declarada.
     var errorAsociacionCapriDebug: String? = null
     if (capriDebugCompleto) {
-        applicationVariants.all {
-            if (name == "internalDebug") {
-                try {
-                    val configCapriDebug = signingConfigs.getByName("capriDebug")
-                    val setter = javaClass.methods.firstOrNull { metodo ->
-                        metodo.name == "setSigningConfig" && metodo.parameterCount == 1 &&
-                            metodo.parameterTypes[0].isInstance(configCapriDebug)
-                    } ?: javaClass.methods.firstOrNull { metodo ->
-                        metodo.name == "setSigningConfig" && metodo.parameterCount == 1
-                    } ?: throw GradleException(
-                        "sin setter compatible de firma en la API de variantes de AGP"
-                    )
-                    setter.invoke(this, configCapriDebug)
-                    val getter = javaClass.methods.firstOrNull { metodo ->
-                        metodo.name == "getSigningConfig" && metodo.parameterCount == 0
-                    } ?: throw GradleException(
-                        "sin getter de firma en la API de variantes de AGP"
-                    )
-                    val leido = getter.invoke(this)
-                    val mismo = leido === configCapriDebug || (
-                        leido != null &&
-                            leido.javaClass.methods.firstOrNull {
-                                it.name == "getStoreFile" && it.parameterCount == 0
-                            }?.invoke(leido) == rootProject.file(capriDebugKeystore) &&
-                            leido.javaClass.methods.firstOrNull {
-                                it.name == "getKeyAlias" && it.parameterCount == 0
-                            }?.invoke(leido) == capriDebugKeyAlias
+        androidComponents {
+            onVariants(selector().all()) { variante ->
+                if (variante.name == "internalDebug") {
+                    try {
+                        val destino = variante.signingConfig ?: throw GradleException(
+                            "la variante no expone signingConfig en la API de AGP"
                         )
-                    if (!mismo) {
-                        throw GradleException(
-                            "la lectura de vuelta no confirma la identidad asociada"
-                        )
+                        destino.setConfig(signingConfigs.getByName("capriDebug"))
+                    } catch (e: Exception) {
+                        errorAsociacionCapriDebug =
+                            "9.9D: no se pudo asociar la firma persistente a " +
+                                "internalDebug (${e.javaClass.simpleName}: ${e.message})"
                     }
-                } catch (e: Exception) {
-                    errorAsociacionCapriDebug =
-                        "9.9D: no se pudo asociar la firma persistente a " +
-                            "internalDebug (${e.javaClass.simpleName}: ${e.message})"
                 }
             }
         }
+    }
     }
 
     // ETAPA 9.9D-REF (M-2) — validación diferida y acotada: solo cuando
