@@ -139,9 +139,13 @@ jobs:
           echo "AGP jar: ${AGP_JAR:-no localizado}"
           if [ -n "$AGP_JAR" ]; then
             echo "--- ApplicationVariant (API publica; miembros signing) ---"
-            javap -cp "$AGP_JAR" com.android.build.gradle.api.ApplicationVariant 2>/dev/null | grep -i signing || echo "(sin miembros signing)"
+            javap -cp "$AGP_JAR" com.android.build.gradle.api.ApplicationVariant 2>/dev/null | grep -i signing || echo "(sin miembros signing declarados)"
+            echo "--- BaseVariant (API publica; miembros signing) ---"
+            javap -cp "$AGP_JAR" com.android.build.gradle.api.BaseVariant 2>/dev/null | grep -i signing || echo "(sin miembros signing declarados)"
+            echo "--- BaseVariantImpl (miembros setSigningConfig) ---"
+            javap -cp "$AGP_JAR" com.android.build.gradle.internal.api.BaseVariantImpl 2>/dev/null | grep -i -E "setSigningConfig|getSigningConfig" || echo "(sin miembros signing declarados)"
             echo "--- ApplicationVariantImpl (miembros setSigningConfig) ---"
-            javap -cp "$AGP_JAR" com.android.build.gradle.internal.api.ApplicationVariantImpl 2>/dev/null | grep -i setSigningConfig || echo "(sin setSigningConfig)"
+            javap -cp "$AGP_JAR" com.android.build.gradle.internal.api.ApplicationVariantImpl 2>/dev/null | grep -i setSigningConfig || echo "(sin setSigningConfig declarado)"
           fi
 
           echo "paso 1: keystore de PRUEBA controlado (efimero; NO es una llave real)"

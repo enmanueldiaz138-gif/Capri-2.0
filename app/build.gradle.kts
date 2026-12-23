@@ -265,6 +265,8 @@ android {
                     val setter = javaClass.methods.firstOrNull { metodo ->
                         metodo.name == "setSigningConfig" && metodo.parameterCount == 1 &&
                             metodo.parameterTypes[0].isInstance(configCapriDebug)
+                    } ?: javaClass.methods.firstOrNull { metodo ->
+                        metodo.name == "setSigningConfig" && metodo.parameterCount == 1
                     } ?: throw GradleException(
                         "sin setter compatible de firma en la API de variantes de AGP"
                     )
@@ -292,7 +294,7 @@ android {
                 } catch (e: Exception) {
                     errorAsociacionCapriDebug =
                         "9.9D: no se pudo asociar la firma persistente a " +
-                            "internalDebug (${e.javaClass.simpleName})"
+                            "internalDebug (${e.javaClass.simpleName}: ${e.message})"
                 }
             }
         }
