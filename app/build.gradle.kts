@@ -301,7 +301,8 @@ android {
     // ETAPA 9.9D-REF (M-2) — validación diferida y acotada: solo cuando
     // la ejecución va a firmar internalDebug (tareas de empaquetado,
     // firma, validación de firma, instalación o bundle de esa variante).
-    gradle.taskGraph.whenReady(Action<TaskExecutionGraph> { grafo ->
+    gradle.taskGraph.whenReady(Action<TaskExecutionGraph> {
+        val grafo: TaskExecutionGraph = this
         val firmaraInternalDebug = grafo.allTasks.any { tarea: org.gradle.api.Task ->
             Regex("^(package|validateSigning|sign|assemble|bundle|install).*InternalDebug$")
                 .matches(tarea.name)
