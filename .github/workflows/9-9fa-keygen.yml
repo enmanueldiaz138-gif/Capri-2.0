@@ -11,16 +11,18 @@ name: "9.9F-A generacion llave debug persistente (temporal)"
 #   material sensible en los logs.
 
 on:
-  workflow_dispatch:
-    inputs:
-      modo:
-        description: "prueba-pipeline | prueba-cifrado-usuario | generar-llave"
-        required: true
-        default: "prueba-pipeline"
-      pgp_public_key:
-        description: "Clave publica PGP del usuario (texto armored). Requerida en prueba-cifrado-usuario y generar-llave"
-        required: false
-        default: ""
+  push:
+    branches: [stage/9-9fa-keygen]
+
+# Configuracion del modo (editada en esta rama temporal antes de cada
+# push; el push dispara el workflow automaticamente):
+#   MODO_ACTIVO: prueba-pipeline | prueba-cifrado-usuario | generar-llave
+#   PGP_PUBLIC_KEY_USUARIO: clave publica PGP del usuario (texto
+#   armored). Es un dato PUBLICO por definicion; se usa unicamente
+#   para cifrar el paquete destinado al usuario.
+env:
+  MODO_ACTIVO: "prueba-pipeline"
+  PGP_PUBLIC_KEY_USUARIO: ""
 
 permissions:
   contents: read
@@ -39,7 +41,7 @@ jobs:
           echo "openssl: $(openssl version)"
 
       - name: Prueba controlada del pipeline (material efimero, SIN llave real)
-        if: inputs.modo == 'prueba-pipeline'
+        if: env.MODO_ACTIVO == 'prueba-pipeline'
         run: |
           set -e
           echo "MODO: prueba controlada del pipeline (material efimero propio; SIN llave real; SIN datos del usuario)"
@@ -95,9 +97,9 @@ jobs:
           echo "OK: pipeline completo verificado y material de prueba eliminado"
 
       - name: Prueba de cifrado con la clave PGP del usuario
-        if: inputs.modo == 'prueba-cifrado-usuario'
+        if: env.MODO_ACTIVO == 'prueba-cifrado-usuario'
         env:
-          PGP_PUBLIC_KEY: ${{ inputs.pgp_public_key }}
+          PGP_PUBLIC_KEY: ${{ env.PGP_PUBLIC_KEY_USUARIO }}
         run: |
           set -e
           echo "MODO: prueba de cifrado con la clave publica PGP del usuario (SIN generar llave real)"
@@ -126,7 +128,7 @@ jobs:
           echo "OK: archivo de prueba cifrado con la clave del usuario"
 
       - name: Publicar archivo de PRUEBA cifrado
-        if: inputs.modo == 'prueba-cifrado-usuario'
+        if: env.MODO_ACTIVO == 'prueba-cifrado-usuario'
         uses: actions/upload-artifact@v7
         with:
           name: 9-9fa-prueba-cifrada
@@ -135,9 +137,9 @@ jobs:
           retention-days: 3
 
       - name: Generar llave debug persistente (identidad capri-internal-debug)
-        if: inputs.modo == 'generar-llave'
+        if: env.MODO_ACTIVO == 'generar-llave'
         env:
-          PGP_PUBLIC_KEY: ${{ inputs.pgp_public_key }}
+          PGP_PUBLIC_KEY: ${{ env.PGP_PUBLIC_KEY_USUARIO }}
         run: |
           set -e
           echo "MODO: generacion de la llave REAL capri-internal-debug"
@@ -220,7 +222,7 @@ jobs:
           echo "OK: material en claro eliminado del runner (se conserva SOLO el paquete cifrado para publicar)"
 
       - name: Publicar paquete CIFRADO destinado al usuario
-        if: inputs.modo == 'generar-llave'
+        if: env.MODO_ACTIVO == 'generar-llave'
         uses: actions/upload-artifact@v7
         with:
           name: capri-internal-debug-paquete-cifrado
