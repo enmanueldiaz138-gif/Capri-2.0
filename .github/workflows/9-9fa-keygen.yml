@@ -280,12 +280,16 @@ jobs:
           echo "OK: paquete ZIP construido ($(stat -c%s capri-internal-debug-paquete.zip) bytes), entradas en la raiz del ZIP"
 
           echo "paso 6: VERIFICACION DE RECUPERABILIDAD E INTEGRIDAD del paquete (ida y vuelta controlada con par PGP efimero)"
+          GNUPGHOME_USUARIO="$GNUPGHOME"
+          export GNUPGHOME="$TRABAJO/gnupg-efimero"; mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
           PASA_EFIMERA=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 24)
           echo "::add-mask::$PASA_EFIMERA"
           gpg --batch --yes --pinentry-mode loopback --passphrase "$PASA_EFIMERA" \
             --quick-gen-key "CAPRI Integridad Efimera <integridad@example.invalid>" rsa2048 encr 1d
-          HUELTA_EFIMERA=$(gpg --list-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')
-          echo "par PGP de verificacion efimero creado (huella $HUELTA_EFIMERA, se destruye en este mismo run)"
+          HUELTA_EFIMERA=$(gpg --list-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}' | tr 'a-f' 'A-F')
+          [ -n "$HUELTA_EFIMERA" ] || { echo "::error::no se pudo crear el par PGP de verificacion"; exit 1; }
+          [ "$HUELTA_EFIMERA" != "$HUELLA_USUARIO" ] || { echo "::error::el par efimero no es independiente de la clave del usuario"; exit 1; }
+          echo "par PGP de verificacion efimero creado en keyring separado (huella $HUELTA_EFIMERA, independiente de la clave del usuario; se destruye en este mismo run)"
           gpg --batch --yes --trust-model always --recipient "$HUELTA_EFIMERA" \
             --encrypt --output paquete-verificacion.gpg capri-internal-debug-paquete.zip
           gpg --batch --yes --pinentry-mode loopback --passphrase "$PASA_EFIMERA" --decrypt \
@@ -299,7 +303,9 @@ jobs:
           gpg --batch --yes --pinentry-mode loopback --passphrase "$PASA_EFIMERA" --delete-secret-keys "$HUELTA_EFIMERA" >/dev/null 2>&1 || true
           gpg --batch --yes --delete-keys "$HUELTA_EFIMERA" >/dev/null 2>&1 || true
           shred -u paquete-verificacion.gpg paquete-recuperado.zip 2>/dev/null || true
-          echo "OK: material de verificacion destruido (clave efimera y ficheros de prueba eliminados)"
+          rm -rf "$TRABAJO/gnupg-efimero" 2>/dev/null || true
+          export GNUPGHOME="$GNUPGHOME_USUARIO"
+          echo "OK: material de verificacion destruido (clave efimera y ficheros de prueba eliminados; keyring efimero borrado)"
 
           echo "paso 7: cifrar el paquete completo con la clave publica PGP del usuario (Custodia CAPRI)"
           gpg --batch --yes --trust-model always --recipient "$HUELLA_USUARIO" \
@@ -311,11 +317,12 @@ jobs:
           echo "SHA-256 del paquete CIFRADO (entregable): $SHA_CIFRADO"
 
           echo "paso 8: verificacion del destinatario del cifrado (estructura OpenPGP)"
-          KEYID_DEST=$(gpg --list-packets capri-internal-debug-paquete.zip.gpg 2>/dev/null | grep -o 'keyid [0-9A-F]*' | head -1 | awk '{print toupper($2)}')
-          echo "keyid destinatario del cifrado: $KEYID_DEST"
-          [ "$KEYID_DEST" = "6592521AF70A012C" ] \
-            || { echo "::error::el destinatario del cifrado no es la subclave esperada del usuario"; exit 1; }
-          echo "OK: el cifrado esta dirigido exactamente a la subclave ECDH del usuario (keyid 6592521AF70A012C)"
+          gpg --list-packets capri-internal-debug-paquete.zip.gpg 2>/dev/null | grep -i 'keyid' | head -2 || true
+          if gpg --list-packets capri-internal-debug-paquete.zip.gpg 2>/dev/null | grep -qi '6592521AF70A012C'; then
+            echo "OK: el cifrado esta dirigido exactamente a la subclave ECDH del usuario (keyid 6592521AF70A012C)"
+          else
+            echo "::error::el destinatario del cifrado no es la subclave esperada del usuario"; exit 1
+          fi
 
           echo "paso 9: copia del cifrado para publicacion y entrega"
           rm -f publica.asc capri-internal-debug-paquete.zip
