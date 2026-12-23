@@ -117,95 +117,148 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      # ETAPA 9.9D — validación de las guardas del mecanismo de firma
-      # DEBUG persistente (SOLO en esta rama temporal de compilación;
-      # main queda intacto). No genera ninguna llave: se usan
-      # únicamente certificados PÚBLICOS (extraídos del APK 9.9C ya
-      # publicado) para demostrar que cada guarda rechaza o detiene el
-      # proceso como corresponde. Ninguna contraseña se imprime ni se
-      # guarda: las del keystore de prueba se generan en el momento.
-      - name: "9.9D: validar guardas del mecanismo de firma DEBUG"
+      # ETAPA 9.9D-REF — validación del mecanismo de firma DEBUG
+      # persistente (SOLO en esta rama temporal de compilación; main
+      # queda intacto). Refinamiento por la auditoría 9.9D-AUD:
+      #   M-1: fixture AUTOSUFICIENTE — keystore de PRUEBA controlado
+      #     generado en este paso (y certificado público derivado para
+      #     las guardas de rechazo); sin dependencia de otras ramas.
+      #   M-3: propiedades SOLO por variables ORG_GRADLE_PROJECT_*
+      #     exportadas en el shell: nunca argumentos -P con contraseñas,
+      #     nunca valores en logs.
+      #   I-1: evidencia de la API de firma de AGP y verificación de la
+      #     asociación a internalDebug con APK resultante (huella).
+      # NO se generan llaves reales: la llave de PRUEBA es controlada,
+      # efímera, con contraseñas aleatorias, y se elimina al final del
+      # paso. No se modifica ningún archivo del repositorio.
+      - name: "9.9D-REF: validar mecanismo de firma DEBUG (guardas, aislamiento y alcance)"
         run: |
           set -e
-          echo "paso: fixture de certificado público (sin clave privada)"
-          git fetch --depth=1 origin apk-9-9c
-          git cat-file blob origin/apk-9-9c:app-internal-debug.apk > /tmp/99d.apk
-          python3 - << 'PYEOF'
-          import struct
-          def lp(buf, off):
-              ln = struct.unpack('<I', buf[off:off+4])[0]
-              return buf[off+4:off+4+ln], off+4+ln
-          data = open('/tmp/99d.apk', 'rb').read()
-          eocd = data.rfind(b'PK\x05\x06')
-          cd = struct.unpack('<I', data[eocd+16:eocd+20])[0]
-          assert data[cd-16:cd] == b'APK Sig Block 42'
-          size = struct.unpack('<Q', data[cd-24:cd-16])[0]
-          block = data[cd-size:cd-24]
-          p = 0
-          der = None
-          while p + 12 <= len(block):
-              pair = struct.unpack('<Q', block[p:p+8])[0]
-              rid = struct.unpack('<I', block[p+8:p+12])[0]
-              if rid in (0x7109871a, 0xf05368c0, 0x1b93ad61) and der is None:
-                  val = block[p+12:p+8+pair]
-                  signer, _ = lp(val, 4)
-                  sd, _ = lp(signer, 0)
-                  _, do = lp(sd, 0)
-                  certs, _ = lp(sd, do)
-                  der, _ = lp(certs, 0)
-              p += 8 + pair
-          open('/tmp/99d-pub.der', 'wb').write(der)
-          print('certificado publico extraido:', len(der), 'bytes')
-          PYEOF
-          PASS=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
-          keytool -importcert -noprompt -file /tmp/99d-pub.der -alias prueba \
-            -keystore /tmp/99d-pub.jks -storepass "$PASS" >/dev/null 2>&1
-          ESPERADA=$(keytool -printcert -file /tmp/99d-pub.der | awk '/SHA256:/ {print $2; exit}')
-          echo "paso: huella publica de referencia: $ESPERADA"
+          echo "paso 0: investigacion de la API de firma de AGP 8.9.2 (evidencia I-1)"
+          AGP_JAR=$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.android.tools.build/gradle/8.9.2" -name "gradle-8.9.2.jar" 2>/dev/null | head -1)
+          echo "AGP jar: ${AGP_JAR:-no localizado}"
+          if [ -n "$AGP_JAR" ]; then
+            echo "--- ApplicationVariant (API publica; miembros signing) ---"
+            javap -cp "$AGP_JAR" com.android.build.gradle.api.ApplicationVariant 2>/dev/null | grep -i signing || echo "(sin miembros signing)"
+            echo "--- ApplicationVariantImpl (miembros setSigningConfig) ---"
+            javap -cp "$AGP_JAR" com.android.build.gradle.internal.api.ApplicationVariantImpl 2>/dev/null | grep -i setSigningConfig || echo "(sin setSigningConfig)"
+          fi
 
-          guardar() {
-            local desc="$1" esperado="$2"
-            shift 2
-            if ./gradlew help --no-daemon "$@" >/tmp/99d-g.log 2>&1; then
-              res=avance
-            else
-              res=fallo
-            fi
+          echo "paso 1: keystore de PRUEBA controlado (efimero; NO es una llave real)"
+          PASS=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+          KEYS=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+          keytool -genkeypair -noprompt -keyalg RSA -keysize 2048 -validity 3650 \
+            -alias prueba-99d -keystore /tmp/99d-test.jks -storepass "$PASS" -keypass "$KEYS" \
+            -dname "CN=CAPRI 9.9D Test, OU=Pruebas, O=CAPRI, C=CO" >/dev/null 2>&1
+          ESPERADA=$(keytool -list -keystore /tmp/99d-test.jks -storepass "$PASS" -alias prueba-99d -v 2>/dev/null | awk '/SHA256:/ {print $2; exit}')
+          NORMALIZADA=$(echo "$ESPERADA" | tr -d ':' | tr 'A-F' 'a-f')
+          echo "huella publica del certificado de prueba: $ESPERADA"
+          keytool -exportcert -alias prueba-99d -keystore /tmp/99d-test.jks -storepass "$PASS" -file /tmp/99d-pub.der >/dev/null 2>&1
+          PUBPASS=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+          keytool -importcert -noprompt -file /tmp/99d-pub.der -alias solo-cert \
+            -keystore /tmp/99d-pub.jks -storepass "$PUBPASS" >/dev/null 2>&1
+
+          limpiar() {
+            unset ORG_GRADLE_PROJECT_capriDebugKeystore ORG_GRADLE_PROJECT_capriDebugStorePassword
+            unset ORG_GRADLE_PROJECT_capriDebugKeyAlias ORG_GRADLE_PROJECT_capriDebugKeyPassword
+            unset ORG_GRADLE_PROJECT_capriDebugCertSha256
+          }
+          chequear() {
+            local desc="$1" esperado="$2" patron="$3" res
+            if ./gradlew $TAREA --no-daemon >/tmp/99d-g.log 2>&1; then res=avance; else res=fallo; fi
             if [ "$res" != "$esperado" ]; then
-              echo "::error::9.9D: '$desc' dio '$res' y se esperaba '$esperado'"
-              tail -20 /tmp/99d-g.log
+              echo "::error::9.9D-REF: '$desc' dio '$res' y se esperaba '$esperado'"
+              tail -25 /tmp/99d-g.log
+              exit 1
+            fi
+            if [ "$patron" != "-" ] && ! grep -F "$patron" /tmp/99d-g.log >/dev/null; then
+              echo "::error::9.9D-REF: '$desc' no produjo el mensaje esperado"
+              tail -25 /tmp/99d-g.log
               exit 1
             fi
             echo "OK: $desc -> $res"
-            grep -F "9.9D" /tmp/99d-g.log | tail -2 || true
           }
 
-          echo "paso 1: configuracion incompleta -> debe rechazarse"
-          guardar "config incompleta" fallo -PcapriDebugKeystore=/tmp/99d-pub.jks
-          echo "paso 2: keystore ausente -> debe rechazarse"
-          guardar "keystore ausente" fallo \
-            -PcapriDebugKeystore=/tmp/no-existe.jks \
-            -PcapriDebugStorePassword="$PASS" -PcapriDebugKeyAlias=prueba \
-            -PcapriDebugKeyPassword="$PASS" -PcapriDebugCertSha256="$ESPERADA"
-          echo "paso 3: contrasena de almacenamiento incorrecta -> debe rechazarse"
-          guardar "contrasena incorrecta" fallo \
-            -PcapriDebugKeystore=/tmp/99d-pub.jks \
-            -PcapriDebugStorePassword=incorrecta -PcapriDebugKeyAlias=prueba \
-            -PcapriDebugKeyPassword="$PASS" -PcapriDebugCertSha256="$ESPERADA"
-          echo "paso 4: huella incorrecta -> debe detener antes de firmar"
-          guardar "huella incorrecta" fallo \
-            -PcapriDebugKeystore=/tmp/99d-pub.jks \
-            -PcapriDebugStorePassword="$PASS" -PcapriDebugKeyAlias=prueba \
-            -PcapriDebugKeyPassword="$PASS" \
-            -PcapriDebugCertSha256=0000000000000000000000000000000000000000000000000000000000000000
-          grep -F "no coincide con la esperada" /tmp/99d-g.log >/dev/null \
-            || { echo "::error::9.9D: no se observo la parada por huella"; exit 1; }
-          echo "paso 5: huella correcta -> supera la huella y detiene en la llave privada"
-          guardar "huella correcta sin entrada de clave" fallo \
-            -PcapriDebugKeystore=/tmp/99d-pub.jks \
-            -PcapriDebugStorePassword="$PASS" -PcapriDebugKeyAlias=prueba \
-            -PcapriDebugKeyPassword="$PASS" -PcapriDebugCertSha256="$ESPERADA"
-          grep -F "no contiene una entrada de clave" /tmp/99d-g.log >/dev/null \
-            || { echo "::error::9.9D: no se observo el control de llave privada"; exit 1; }
-          echo "OK: guarda de huella superada con la huella correcta y guarda de llave fail-closed"
-          rm -f /tmp/99d-pub.jks /tmp/99d-pub.der /tmp/99d.apk
+          echo "guarda 1 (M-2): props DEBUG rotas NO bloquean tareas sin firma internalDebug"
+          limpiar
+          export ORG_GRADLE_PROJECT_capriDebugKeystore=/tmp/no-existe.jks
+          export ORG_GRADLE_PROJECT_capriDebugStorePassword="$PASS"
+          export ORG_GRADLE_PROJECT_capriDebugKeyAlias=prueba-99d
+          export ORG_GRADLE_PROJECT_capriDebugKeyPassword="$KEYS"
+          export ORG_GRADLE_PROJECT_capriDebugCertSha256="$NORMALIZADA"
+          TAREA=help chequear "help con props DEBUG rotas" avance "-"
+
+          echo "guarda 2 (M-2): internalRelease NO depende de la configuracion DEBUG"
+          TAREA=compileInternalReleaseKotlin chequear "compilacion internalRelease con props DEBUG rotas" avance "-"
+
+          echo "guarda 3: el MISMO entorno roto DETIENE la firma de internalDebug"
+          TAREA=validateSigningInternalDebug chequear "firma internalDebug con keystore ausente" fallo "no está disponible en la ruta indicada"
+
+          echo "guarda 4: configuracion incompleta DETIENE la firma de internalDebug"
+          limpiar
+          export ORG_GRADLE_PROJECT_capriDebugKeystore=/tmp/99d-test.jks
+          TAREA=validateSigningInternalDebug chequear "config incompleta" fallo "configuración de firma DEBUG persistente incompleta"
+
+          echo "guarda 5: contrasena de almacenamiento incorrecta DETIENE"
+          limpiar
+          export ORG_GRADLE_PROJECT_capriDebugKeystore=/tmp/99d-test.jks
+          export ORG_GRADLE_PROJECT_capriDebugStorePassword=incorrecta
+          export ORG_GRADLE_PROJECT_capriDebugKeyAlias=prueba-99d
+          export ORG_GRADLE_PROJECT_capriDebugKeyPassword="$KEYS"
+          export ORG_GRADLE_PROJECT_capriDebugCertSha256="$NORMALIZADA"
+          TAREA=validateSigningInternalDebug chequear "contrasena de almacenamiento" fallo "el keystore no es legible"
+
+          echo "guarda 6: contrasena de llave incorrecta DETIENE"
+          limpiar
+          export ORG_GRADLE_PROJECT_capriDebugKeystore=/tmp/99d-test.jks
+          export ORG_GRADLE_PROJECT_capriDebugStorePassword="$PASS"
+          export ORG_GRADLE_PROJECT_capriDebugKeyAlias=prueba-99d
+          export ORG_GRADLE_PROJECT_capriDebugKeyPassword=incorrecta
+          export ORG_GRADLE_PROJECT_capriDebugCertSha256="$NORMALIZADA"
+          TAREA=validateSigningInternalDebug chequear "contrasena de llave" fallo "la llave privada no está disponible"
+
+          echo "guarda 7: huella incorrecta DETIENE antes de firmar"
+          limpiar
+          export ORG_GRADLE_PROJECT_capriDebugKeystore=/tmp/99d-test.jks
+          export ORG_GRADLE_PROJECT_capriDebugStorePassword="$PASS"
+          export ORG_GRADLE_PROJECT_capriDebugKeyAlias=prueba-99d
+          export ORG_GRADLE_PROJECT_capriDebugKeyPassword="$KEYS"
+          export ORG_GRADLE_PROJECT_capriDebugCertSha256=0000000000000000000000000000000000000000000000000000000000000000
+          TAREA=validateSigningInternalDebug chequear "huella incorrecta" fallo "no coincide con la esperada"
+
+          echo "guarda 8: keystore sin entrada de clave DETIENE (con huella correcta)"
+          limpiar
+          export ORG_GRADLE_PROJECT_capriDebugKeystore=/tmp/99d-pub.jks
+          export ORG_GRADLE_PROJECT_capriDebugStorePassword="$PUBPASS"
+          export ORG_GRADLE_PROJECT_capriDebugKeyAlias=solo-cert
+          export ORG_GRADLE_PROJECT_capriDebugKeyPassword="$PUBPASS"
+          export ORG_GRADLE_PROJECT_capriDebugCertSha256="$NORMALIZADA"
+          TAREA=validateSigningInternalDebug chequear "sin entrada de clave privada" fallo "no contiene una entrada de clave privada"
+
+          echo "guarda 9 (positiva): firma con llave de PRUEBA + APK resultante + aislamiento"
+          limpiar
+          export ORG_GRADLE_PROJECT_capriDebugKeystore=/tmp/99d-test.jks
+          export ORG_GRADLE_PROJECT_capriDebugStorePassword="$PASS"
+          export ORG_GRADLE_PROJECT_capriDebugKeyAlias=prueba-99d
+          export ORG_GRADLE_PROJECT_capriDebugKeyPassword="$KEYS"
+          export ORG_GRADLE_PROJECT_capriDebugCertSha256="$NORMALIZADA"
+          TAREA="assembleInternalDebug assembleDevDebug assembleProductionDebug"
+          chequear "compilacion con firma persistente" avance "-"
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          huella_apk() { "$APKSIGNER" verify --print-certs "$1" 2>/dev/null | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}'; }
+          H_INT=$(huella_apk app/build/outputs/apk/internal/debug/app-internal-debug.apk)
+          H_DEV=$(huella_apk app/build/outputs/apk/dev/debug/app-dev-debug.apk)
+          H_PROD=$(huella_apk app/build/outputs/apk/production/debug/app-production-debug.apk)
+          echo "huellas de los certificados: internal=$H_INT dev=$H_DEV production=$H_PROD"
+          if [ "$H_INT" != "$NORMALIZADA" ]; then
+            echo "::error::9.9D-REF: internalDebug NO quedo firmada con la identidad persistente"
+            exit 1
+          fi
+          if [ "$H_DEV" = "$NORMALIZADA" ] || [ "$H_PROD" = "$NORMALIZADA" ]; then
+            echo "::error::9.9D-REF: la firma DEBUG persistente se filtro a otras variantes"
+            exit 1
+          fi
+          echo "OK: internalDebug firmada con la identidad de prueba; dev/production sin filtracion (aislamiento verificado)"
+          limpiar
+          rm -f /tmp/99d-test.jks /tmp/99d-pub.jks /tmp/99d-pub.der
+          echo "paso final: material de prueba eliminado"
