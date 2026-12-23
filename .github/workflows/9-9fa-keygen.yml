@@ -214,7 +214,7 @@ jobs:
             echo "::error::la huella del keystore y la del certificado exportado no coinciden"; exit 1
           fi
           echo "OK: huella verificada por dos vias (keytool -list -v y SHA-256 del DER del PEM exportado): $HUELLA_PEM"
-          for H in fceb692b8798140eb001ad7620dce5f6a94ebb0defc78bc86d43fbc44b9a7057 b6b33dcb6f45450f65e6fa246baf5beb912b978f3def0d00b85ed5745afbd07f c87829e789b29a729353ec3a96b31ecdb4a5d5c88575f4f496b4da659e74b208; do
+          for H in fceb692b8798140eb001ad7620dce5f6a94ebb0defc78bc86d43fbc44b9a7057 b6b33dcb6f45450f65e6fa246baf5beb912b978f3def0d00b85ed5745afbd07f c87829e789b29a729353ec3a96b31ecdb4a5d5c88575f4f496b4da659e74b208 484b2a70b531a2dd023c3ae9e635ae48e6255378802e0bd4c8c197ac915c1ff7 f8a0736a53059da3844a596beede12079243facf4f243346721dc012ff4a861e; do
             [ "$NORMALIZADA" != "$H" ] || { echo "::error::la huella generada coincide con una identidad historica (independencia violada)"; exit 1; }
           done
           echo "OK: identidad independiente de produccion (fceb692b...), 9.8I (b6b33dcb...) y pruebas previas (c87829e7...)"
@@ -317,8 +317,9 @@ jobs:
           echo "SHA-256 del paquete CIFRADO (entregable): $SHA_CIFRADO"
 
           echo "paso 8: verificacion del destinatario del cifrado (estructura OpenPGP)"
-          gpg --list-packets capri-internal-debug-paquete.zip.gpg 2>/dev/null | grep -i 'keyid' | head -2 || true
-          if gpg --list-packets capri-internal-debug-paquete.zip.gpg 2>/dev/null | grep -qi '6592521AF70A012C'; then
+          LISTADO=$(gpg --list-packets capri-internal-debug-paquete.zip.gpg 2>/dev/null || true)
+          echo "$LISTADO" | grep -i 'keyid' | head -2 || true
+          if echo "$LISTADO" | grep -qi '6592521AF70A012C'; then
             echo "OK: el cifrado esta dirigido exactamente a la subclave ECDH del usuario (keyid 6592521AF70A012C)"
           else
             echo "::error::el destinatario del cifrado no es la subclave esperada del usuario"; exit 1
