@@ -2,21 +2,36 @@ name: "9.9H firma debug persistente internalDebug (temporal; sin publicar APK)"
 
 # ETAPA 9.9H — integración de la llave real capri-internal-debug en
 # GitHub Actions, EXCLUSIVAMENTE para internalDebug.
-# - Rama TEMPORAL stage/9-9h-firma-real, creada desde main@67d45f9.
-# - NO crea secretos: solo LEE los cinco secretos si el usuario los
-#   ha configurado; si faltan, la compilación protegida se DETIENE
-#   sin compilar ni firmar y sin revelar información (fail-closed).
+# ETAPA 9.9I — el job protegido usa el ENTORNO PROTEGIDO de GitHub
+# `internal-debug-signing` (Settings > Environments):
+# - Los cinco secretos CAPRI_DEBUG_* se leen EXCLUSIVAMENTE como
+#   secretos de ese entorno; su política solo permite despliegues
+#   desde la rama stage/9-9h-firma-real y can_admins_bypass=false
+#   (configuración verificada por API el 2026-12-23).
+# - Si faltan en el entorno, la compilación protegida se DETIENE sin
+#   compilar ni firmar y sin revelar información (fail-closed, sin
+#   cambios respecto a 9.9H).
+# - Rama TEMPORAL de trabajo 9.9I: stage/9-9i-environment-signing,
+#   creada desde stage/9-9h-firma-real@b7ce19d. El disparador se
+#   MANTIENE en push a stage/9-9h-firma-real: con la política del
+#   entorno, este workflow solo puede ejecutarse con secretos ahí.
 # - El keystore se decodifica ÚNICAMENTE dentro del runner efímero y
 #   se destruye en la limpieza if: always().
 # - NO imprime secretos, contraseñas, contenido del keystore ni
 #   variables sensibles.
-# - Validación fail-closed de la huella SHA-256 (mecanismo 9.9D-REF).
-# - Dev y Production se compilan de forma independiente y se verifica
-#   que NO usan la llave persistente.
+# - Validación fail-closed de la huella SHA-256 (mecanismo 9.9D-REF,
+#   intacto en app/build.gradle.kts).
+# - Dev y Production se compilan de forma independiente (job SIN
+#   entorno y SIN secretos) y se verifica que NO usan la llave.
 # - NO publica APK/AAB ni ningún artefacto. main no se modifica.
 #   Sin merges. Sin despliegues. Sin Grok.
 
 on:
+  # 9.9I: el disparador se MANTIENE intencionadamente sin cambios.
+  # El entorno internal-debug-signing solo permite despliegues desde
+  # stage/9-9h-firma-real, por lo que otra rama quedaría bloqueada
+  # por la política del entorno; en la rama de revisión
+  # stage/9-9i-environment-signing este workflow NO se dispara.
   push:
     branches: [stage/9-9h-firma-real]
 
@@ -82,6 +97,11 @@ jobs:
 
   firma-internal-debug:
     runs-on: ubuntu-latest
+    # 9.9I: los cinco secretos CAPRI_DEBUG_* se leen EXCLUSIVAMENTE de
+    # este entorno protegido (no como secretos de repositorio). La
+    # política del entorno solo permite despliegues desde la rama
+    # stage/9-9h-firma-real (verificado por API el 2026-12-23).
+    environment: internal-debug-signing
     steps:
       - name: Descargar el repositorio
         uses: actions/checkout@v7
@@ -105,7 +125,7 @@ jobs:
       - name: Permisos del wrapper
         run: chmod +x gradlew
 
-      - name: "9.9H: validar los cinco secretos (fail-closed, sin revelar informacion)"
+      - name: "9.9I: validar los cinco secretos del entorno (fail-closed, sin revelar informacion)"
         env:
           KS_B64: ${{ secrets.CAPRI_DEBUG_KEYSTORE_B64 }}
           STORE_PASS: ${{ secrets.CAPRI_DEBUG_STORE_PASSWORD }}
@@ -121,23 +141,23 @@ jobs:
           [ -n "$KEY_PASS" ] || FALTAN="$FALTAN CAPRI_DEBUG_KEY_PASSWORD"
           [ -n "$CERT_SHA" ] || FALTAN="$FALTAN CAPRI_DEBUG_CERT_SHA256"
           if [ -n "$FALTAN" ]; then
-            echo "9.9H: condicion documentada — los secretos todavia NO estan configurados en el repositorio."
+            echo "9.9I: condicion documentada — los secretos todavia NO estan configurados en el entorno internal-debug-signing."
             echo "9.9H: faltan los siguientes secretos (solo se indican NOMBRES, ningun valor):$FALTAN"
-            echo "::error::9.9H: la compilacion protegida se DETIENE sin compilar ni firmar internalDebug y sin revelar informacion. Configure los cinco secretos desde su tablet (procedimiento 9.9G 3.3 / informe 9.9H) y vuelva a ejecutar este workflow."
+            echo "::error::9.9I: la compilacion protegida se DETIENE sin compilar ni firmar internalDebug y sin revelar informacion. Configure los cinco secretos DEL ENTORNO en Settings > Environments > internal-debug-signing > Environment secrets (no como secretos de repositorio) y vuelva a ejecutar este workflow."
             exit 1
           fi
-          echo "OK: los cinco secretos estan configurados (sus valores se validan a continuacion sin imprimirlos)"
+          echo "OK: los cinco secretos del entorno internal-debug-signing estan configurados (sus valores se validan a continuacion sin imprimirlos)"
           echo "::add-mask::$STORE_PASS"
           echo "::add-mask::$KEY_PASS"
           echo "::add-mask::$KS_B64"
           ALIAS_NORM=$(printf '%s' "$KEY_ALIAS" | tr -d '[:space:]')
           if [ "$ALIAS_NORM" != "$ALIAS_ESPERADO" ]; then
-            echo "::error::9.9H: CAPRI_DEBUG_KEY_ALIAS no tiene el valor esperado (capri-internal-debug). Corrijalo en Settings > Secrets and variables > Actions. (El valor pegado no se muestra.)"; exit 1
+            echo "::error::9.9I: CAPRI_DEBUG_KEY_ALIAS no tiene el valor esperado (capri-internal-debug). Corrijalo en Settings > Environments > internal-debug-signing > Environment secrets. (El valor pegado no se muestra.)"; exit 1
           fi
           echo "OK: alias correcto (no se muestra; coincide con el esperado)"
           HUELLA_NORM=$(printf '%s' "$CERT_SHA" | tr -d '[:space:]:' | tr 'A-F' 'a-f')
           if [ "$HUELLA_NORM" != "$HUELLA_ESPERADA" ]; then
-            echo "::error::9.9H: CAPRI_DEBUG_CERT_SHA256 no coincide con la huella publica esperada ($HUELLA_ESPERADA). Este valor es publico; corrijalo en Settings > Secrets and variables > Actions."; exit 1
+            echo "::error::9.9I: CAPRI_DEBUG_CERT_SHA256 no coincide con la huella publica esperada ($HUELLA_ESPERADA). Este valor es publico; corrijalo en Settings > Environments > internal-debug-signing > Environment secrets."; exit 1
           fi
           echo "OK: la huella declarada en el secreto coincide con la publica esperada ($HUELLA_ESPERADA)"
           umask 077
