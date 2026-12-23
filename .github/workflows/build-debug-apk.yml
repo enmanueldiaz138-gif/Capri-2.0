@@ -135,24 +135,33 @@ jobs:
         run: |
           set -e
           echo "paso 0: investigacion de la API de firma de AGP 8.9.2 (evidencia I-1)"
-          AGP_JAR=$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.android.tools.build/gradle/8.9.2" -name "gradle-8.9.2.jar" 2>/dev/null | head -1)
-          echo "AGP jar: ${AGP_JAR:-no localizado}"
-          if [ -n "$AGP_JAR" ]; then
-            echo "--- ApplicationVariant (API publica; miembros signing) ---"
-            javap -cp "$AGP_JAR" com.android.build.gradle.api.ApplicationVariant 2>/dev/null | grep -i signing || echo "(sin miembros signing declarados)"
-            echo "--- BaseVariant (API publica; miembros signing) ---"
-            javap -cp "$AGP_JAR" com.android.build.gradle.api.BaseVariant 2>/dev/null | grep -i signing || echo "(sin miembros signing declarados)"
-            echo "--- BaseVariantImpl (miembros setSigningConfig) ---"
-            javap -cp "$AGP_JAR" com.android.build.gradle.internal.api.BaseVariantImpl 2>/dev/null | grep -i -E "setSigningConfig|getSigningConfig" || echo "(sin miembros signing declarados)"
-            echo "--- ApplicationVariantImpl (miembros setSigningConfig) ---"
-            javap -cp "$AGP_JAR" com.android.build.gradle.internal.api.ApplicationVariantImpl 2>/dev/null | grep -i setSigningConfig || echo "(sin setSigningConfig declarado)"
+          AGP_CP=$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.android.tools.build" -name "*.jar" 2>/dev/null | grep -v sources | tr '\n' ':')
+          echo "jars AGP en el classpath: $(echo "$AGP_CP" | tr ':' '\n' | grep -c jar)"
+          if [ -n "$AGP_CP" ]; then
+            for CLASE in \
+              com.android.build.gradle.api.BaseVariant \
+              com.android.build.gradle.api.ApplicationVariant \
+              com.android.build.gradle.internal.api.BaseVariantImpl \
+              com.android.build.gradle.internal.api.ApplicationVariantImpl \
+              com.android.build.api.variant.Variant \
+              com.android.build.api.variant.VariantBuilder \
+              com.android.build.api.variant.ApplicationVariantBuilder \
+              com.android.build.api.variant.SigningConfig
+            do
+              echo "--- $CLASE (miembros con Signing) ---"
+              javap -cp "$AGP_CP" "$CLASE" 2>&1 | grep -i -E "signing|not found" || echo "(sin miembros signing declarados)"
+            done
           fi
 
           echo "paso 1: keystore de PRUEBA controlado (efimero; NO es una llave real)"
           PASS=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
           KEYS=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+          # NOTA: se usa -storetype JKS a proposito. En PKCS12, keytool
+          # IGNORA -keypass y usa la contrasena de almacenamiento como
+          # contrasena de llave; con JKS las dos contrasenas son reales
+          # y distintas (la guarda de contrasena de llave es significativa).
           keytool -genkeypair -noprompt -keyalg RSA -keysize 2048 -validity 3650 \
-            -alias prueba-99d -keystore /tmp/99d-test.jks -storepass "$PASS" -keypass "$KEYS" \
+            -storetype JKS -alias prueba-99d -keystore /tmp/99d-test.jks -storepass "$PASS" -keypass "$KEYS" \
             -dname "CN=CAPRI 9.9D Test, OU=Pruebas, O=CAPRI, C=CO" >/dev/null 2>&1
           ESPERADA=$(keytool -list -keystore /tmp/99d-test.jks -storepass "$PASS" -alias prueba-99d -v 2>/dev/null | awk '/SHA256:/ {print $2; exit}')
           NORMALIZADA=$(echo "$ESPERADA" | tr -d ':' | tr 'A-F' 'a-f')
@@ -160,7 +169,7 @@ jobs:
           keytool -exportcert -alias prueba-99d -keystore /tmp/99d-test.jks -storepass "$PASS" -file /tmp/99d-pub.der >/dev/null 2>&1
           PUBPASS=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
           keytool -importcert -noprompt -file /tmp/99d-pub.der -alias solo-cert \
-            -keystore /tmp/99d-pub.jks -storepass "$PUBPASS" >/dev/null 2>&1
+            -storetype JKS -keystore /tmp/99d-pub.jks -storepass "$PUBPASS" >/dev/null 2>&1
 
           limpiar() {
             unset ORG_GRADLE_PROJECT_capriDebugKeystore ORG_GRADLE_PROJECT_capriDebugStorePassword
