@@ -1,14 +1,16 @@
-name: "9.9F-A generacion llave debug persistente (temporal)"
+name: "9.9F-B generacion llave debug persistente (temporal)"
 
-# ETAPA 9.9F-A — workflow TEMPORAL y AISLADO para generar la llave
-# de firma DEBUG persistente de CAPRI Test Interno.
+# ETAPA 9.9F-B — workflow TEMPORAL y AISLADO para generar la llave
+# de firma DEBUG persistente de CAPRI Test Interno y entregarla
+# CIFRADA con la clave publica PGP del usuario.
 # - NO se usa en main (vive solo en la rama temporal stage/9-9fa-keygen).
 # - NO crea secretos de GitHub.
-# - NO almacena la llave en Git: el material vive en el runner efimero
-#   y solo se publica el paquete CIFRADO con la clave publica PGP del
-#   usuario (artefacto con retencion corta).
+# - NO almacena la llave sin cifrar en Git, artefactos ni ramas: el
+#   material vive en el runner efimero y solo se publica el paquete
+#   CIFRADO con la clave publica PGP del usuario (retencion corta).
 # - NO publica keystore sin cifrar, contrasenas, llaves privadas ni
 #   material sensible en los logs.
+# Autorizacion expresa del usuario: encargo 9.9F-B (2026-12-23).
 
 on:
   push:
@@ -21,8 +23,20 @@ on:
 #   armored). Es un dato PUBLICO por definicion; se usa unicamente
 #   para cifrar el paquete destinado al usuario.
 env:
-  MODO_ACTIVO: "prueba-pipeline"
-  PGP_PUBLIC_KEY_USUARIO: ""
+  MODO_ACTIVO: "generar-llave"
+  PGP_PUBLIC_KEY_USUARIO: |
+    -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+    mDMEaywXaxYJKwYBBAHaRw8BAQdAtGAA6kX+vPOJm3SkrO/ljx4Un4S2l/ddGquz
+    KSp8zhm0KkN1c3RvZGlhIENBUFJJIDxlbm1hbnVlbGRpYXoxMzhAZ21haWwuY29t
+    PohyBBMWCAAaBAsJCAcCFQgCFgECGQEFgmssF2sCngECmwMACgkQMs5wQveXAOC1
+    +QD9E2rX/hpQlNtHkbrSjcD+Y5Z5M1orGvOW7wM+VzaPc9QBAMhyTnNFFYQop/p3
+    n+lwObGznVWVODGW1B9Ylh64hZAEuDgEaywXaxIKKwYBBAGXVQEFAQEHQBIrueYU
+    dZTZVryOMckhYEnH9LFHiEfXW6kbIggobLAfAwEIB4hhBBgWCAAJBYJrLBdrApsM
+    AAoJEDLOcEL3lwDgCa0A/27xRHpbTA1jwOg1wDdFsqas3bpYZ88XpEQe/6Qth0d5
+    AQD5zO9CCRoPGrw6Ad6+tByU38GrPaSMF3cZx3tQupo2AA==
+    =v/Ki
+    -----END PGP PUBLIC KEY BLOCK-----
 
 permissions:
   contents: read
@@ -33,17 +47,19 @@ jobs:
     steps:
       - name: Preparar herramientas
         run: |
-          set -e
+          set -euo pipefail
           command -v gpg >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq gnupg; }
+          command -v zip >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq zip; }
           echo "gpg: $(gpg --version | head -1)"
           echo "keytool: $(keytool 2>&1 | head -1)"
           echo "java: $(java -version 2>&1 | head -1)"
           echo "openssl: $(openssl version)"
+          echo "zip: $(zip -v 2>/dev/null | head -1 || echo 'no disponible (se usara python3)')"
 
       - name: Prueba controlada del pipeline (material efimero, SIN llave real)
         if: env.MODO_ACTIVO == 'prueba-pipeline'
         run: |
-          set -e
+          set -euo pipefail
           echo "MODO: prueba controlada del pipeline (material efimero propio; SIN llave real; SIN datos del usuario)"
           TRABAJO=$(mktemp -d); chmod 700 "$TRABAJO"; cd "$TRABAJO"
           export GNUPGHOME="$TRABAJO/gnupg"; mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
@@ -55,16 +71,16 @@ jobs:
           echo "huella PGP de prueba (efimera, caduca en 1 dia): $HUELLA_PRUEBA"
 
           echo "paso 2: keystore de PRUEBA efimero (JKS, RSA-2048, contrasenas aleatorias distintas)"
-          PASS=$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)
-          KEYS=$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)
+          PASS=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 32)
+          KEYS=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 32)
           keytool -genkeypair -noprompt -keyalg RSA -keysize 2048 -validity 30 -storetype JKS \
             -alias prueba-pipeline-99fa -keystore prueba.jks -storepass "$PASS" -keypass "$KEYS" \
-            -dname "CN=Prueba Pipeline 9.9F-A, O=CAPRI, C=CO" >/dev/null 2>&1
+            -dname "CN=Prueba Pipeline 9.9F-B, O=CAPRI, C=CO" >/dev/null 2>&1
           HUELLA_CERT=$(keytool -list -keystore prueba.jks -storepass "$PASS" -alias prueba-pipeline-99fa -v 2>/dev/null | awk '/SHA256:/ {print $2; exit}')
           echo "huella del certificado de PRUEBA: $HUELLA_CERT"
 
           echo "paso 3: verificacion de identidad (reto de firma con jarsigner)"
-          mkdir reto && echo "reto-99fa" > reto/contenido.txt
+          mkdir reto && echo "reto-99fb" > reto/contenido.txt
           jar cf reto.jar -C reto contenido.txt
           jarsigner -keystore prueba.jks -storepass "$PASS" -keypass "$KEYS" reto.jar prueba-pipeline-99fa >/dev/null 2>&1
           jarsigner -verify reto.jar | grep -q "jar verified" \
@@ -105,7 +121,7 @@ jobs:
         env:
           PGP_PUBLIC_KEY: ${{ env.PGP_PUBLIC_KEY_USUARIO }}
         run: |
-          set -e
+          set -euo pipefail
           echo "MODO: prueba de cifrado con la clave publica PGP del usuario (SIN generar llave real)"
           [ -n "$PGP_PUBLIC_KEY" ] || { echo "::error::falta la clave publica PGP del usuario"; exit 1; }
           TRABAJO=$(mktemp -d); chmod 700 "$TRABAJO"; cd "$TRABAJO"
@@ -133,114 +149,208 @@ jobs:
 
       - name: Publicar archivo de PRUEBA cifrado
         if: env.MODO_ACTIVO == 'prueba-cifrado-usuario'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: 9-9fa-prueba-cifrada
           path: /tmp/9fa-entrega/PRUEBA-DE-DESCIFRADO.txt.gpg
           if-no-files-found: error
           retention-days: 3
 
-      - name: Generar llave debug persistente (identidad capri-internal-debug)
+      - name: Generar llave debug persistente (identidad exclusiva capri-internal-debug)
         if: env.MODO_ACTIVO == 'generar-llave'
         env:
           PGP_PUBLIC_KEY: ${{ env.PGP_PUBLIC_KEY_USUARIO }}
         run: |
-          set -e
-          echo "MODO: generacion de la llave REAL capri-internal-debug"
+          set -euo pipefail
+          echo "MODO: generacion de la llave REAL capri-internal-debug (etapa 9.9F-B, autorizada expresamente)"
           [ -n "$PGP_PUBLIC_KEY" ] || { echo "::error::falta la clave publica PGP del usuario"; exit 1; }
           RUN_ID="${{ github.run_id }}"
-          TRABAJO=$(mktemp -d); chmod 700 "$TRABAJO"; cd "$TRABAJO"
+          TRABAJO=$(mktemp -d); chmod 700 "$TRABAJO"; echo "$TRABAJO" > /tmp/9fa-trabajo-ruta
+          cd "$TRABAJO"
           export GNUPGHOME="$TRABAJO/gnupg"; mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
 
-          echo "paso 1: importar y verificar la clave publica PGP del usuario"
+          echo "paso 1: importar y verificar la clave publica PGP del usuario (identidad del destinatario)"
           printf '%s\n' "$PGP_PUBLIC_KEY" > publica.asc
           gpg --batch --import publica.asc 2>/dev/null
-          HUELLA_USUARIO=$(gpg --list-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')
+          HUELLA_USUARIO=$(gpg --list-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}' | tr 'a-f' 'A-F')
           [ -n "$HUELLA_USUARIO" ] || { echo "::error::clave publica PGP no importable"; exit 1; }
-          echo "OK: clave PGP del usuario verificada. Huella publica: $HUELLA_USUARIO"
+          HUELLA_ESPERADA="15D58A28847916DD4321A5F732CE7042F79700E0"
+          if [ "$HUELLA_USUARIO" != "$HUELLA_ESPERADA" ]; then
+            echo "::error::la huella de la clave publica importada ($HUELLA_USUARIO) NO coincide con la esperada ($HUELLA_ESPERADA)"; exit 1
+          fi
+          echo "OK: clave PGP del usuario importada y verificada. Huella primaria: $HUELLA_USUARIO (coincide con la clave de la prueba de descifrado superada)"
 
-          echo "paso 2: generar la llave (RSA-3072, validez 10000 dias, alias capri-internal-debug)"
-          PASS=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 32)
-          KEYS=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 32)
+          echo "paso 2: generar la llave (RSA-3072, validez 10000 dias, alias capri-internal-debug, contrasenas aleatorias distintas)"
+          PASS=$(openssl rand -base64 64 | tr -dc 'A-Za-z0-9' | head -c 32)
+          KEYS=$(openssl rand -base64 64 | tr -dc 'A-Za-z0-9' | head -c 32)
+          [ ${#PASS} -eq 32 ] && [ ${#KEYS} -eq 32 ] || { echo "::error::longitud de contrasena incorrecta"; exit 1; }
           [ "$PASS" != "$KEYS" ] || { echo "::error::contrasenas no distintas"; exit 1; }
+          echo "::add-mask::$PASS"
+          echo "::add-mask::$KEYS"
           keytool -genkeypair -noprompt -keyalg RSA -keysize 3072 -validity 10000 -storetype JKS \
             -alias capri-internal-debug -keystore capri-internal-debug.jks \
             -storepass "$PASS" -keypass "$KEYS" \
             -dname "CN=CAPRI Test Interno, OU=CAPRI Debug Persistente, O=CAPRI, C=CO" >/dev/null 2>&1
-          echo "OK: keystore generado (JKS, RSA-3072, validez 10000 dias, alias capri-internal-debug)"
+          echo "OK: keystore capri-internal-debug.jks generado (JKS, RSA-3072, 10000 dias, alias capri-internal-debug, contrasenas distintas de 32 caracteres)"
 
-          echo "paso 3: verificacion de identidad (reto de firma)"
-          mkdir reto && echo "reto-99fa-$RUN_ID" > reto/contenido.txt
+          echo "paso 3: capacidad real de firmar y verificar (reto jarsigner con coincidencia de identidad)"
+          mkdir reto && echo "reto-99fb-$RUN_ID" > reto/contenido.txt
           jar cf reto.jar -C reto contenido.txt
           jarsigner -keystore capri-internal-debug.jks -storepass "$PASS" -keypass "$KEYS" reto.jar capri-internal-debug >/dev/null 2>&1
           jarsigner -verify reto.jar | grep -q "jar verified" \
-            && echo "OK: la llave privada corresponde al certificado (reto superado)" \
             || { echo "::error::el reto de firma fallo"; exit 1; }
-
-          echo "paso 4: registro de datos publicos de la identidad"
+          echo "OK: jarsigner -verify -> jar verified"
           HUELLA_CERT=$(keytool -list -keystore capri-internal-debug.jks -storepass "$PASS" -alias capri-internal-debug -v 2>/dev/null | awk '/SHA256:/ {print $2; exit}')
+          HUELLA_JAR=$(keytool -printcert -jarfile reto.jar 2>/dev/null | awk '/SHA256:/ {print $2; exit}')
+          [ "$HUELLA_CERT" = "$HUELLA_JAR" ] \
+            || { echo "::error::el certificado que firma el JAR del reto no coincide con el del keystore"; exit 1; }
+          echo "OK: el JAR del reto esta firmado por el MISMO certificado del keystore (huellas identicas)"
+
+          echo "paso 4: registro y verificacion por doble via de la huella SHA-256 del certificado"
           keytool -exportcert -rfc -alias capri-internal-debug -keystore capri-internal-debug.jks -storepass "$PASS" -file certificado-publico.pem >/dev/null 2>&1
           HUELLA_PEM=$(openssl x509 -in certificado-publico.pem -outform DER 2>/dev/null | sha256sum | awk '{print $1}')
           NORMALIZADA=$(echo "$HUELLA_CERT" | tr -d ':' | tr 'A-F' 'a-f')
           if [ "$NORMALIZADA" != "$HUELLA_PEM" ]; then
             echo "::error::la huella del keystore y la del certificado exportado no coinciden"; exit 1
           fi
-          echo "OK: huella del certificado verificada por dos vias (keystore y certificado exportado)"
+          echo "OK: huella verificada por dos vias (keytool -list -v y SHA-256 del DER del PEM exportado): $HUELLA_PEM"
+          for H in fceb692b8798140eb001ad7620dce5f6a94ebb0defc78bc86d43fbc44b9a7057 b6b33dcb6f45450f65e6fa246baf5beb912b978f3def0d00b85ed5745afbd07f c87829e789b29a729353ec3a96b31ecdb4a5d5c88575f4f496b4da659e74b208; do
+            [ "$NORMALIZADA" != "$H" ] || { echo "::error::la huella generada coincide con una identidad historica (independencia violada)"; exit 1; }
+          done
+          echo "OK: identidad independiente de produccion (fceb692b...), 9.8I (b6b33dcb...) y pruebas previas (c87829e7...)"
+          VALIDEZ=$(keytool -list -keystore capri-internal-debug.jks -storepass "$PASS" -alias capri-internal-debug -v 2>/dev/null | grep 'Valid from' | sed 's/^[[:space:]]*//')
           FECHA=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          echo "huella SHA-256 del certificado: $HUELLA_CERT"
+          echo "huella SHA-256 del certificado (formato keytool): $HUELLA_CERT"
           echo "algoritmo: RSA-3072 | alias: capri-internal-debug | generado: $FECHA"
-          echo "workflow: 9.9F-A generacion llave debug persistente (temporal) | run: $RUN_ID"
+          echo "validez: $VALIDEZ"
+          echo "workflow: 9.9F-B generacion llave debug persistente (temporal) | run: $RUN_ID"
 
-          echo "paso 5: empaquetado y cifrado con la clave publica PGP del usuario"
+          echo "paso 5: construir el paquete (ZIP nativo en Android: keystore + credenciales + certificado publico + LEEME)"
           mkdir paquete && cp capri-internal-debug.jks certificado-publico.pem paquete/
-          printf 'alias=capri-internal-debug\nstorePassword=%s\nkeyPassword=%s\nhuellaSHA256=%s\nalgoritmo=RSA-3072\ngenerado=%s\nworkflow=9.9F-A (run %s)\n' \
+          printf 'alias=capri-internal-debug\nstorePassword=%s\nkeyPassword=%s\nhuellaSHA256=%s\nalgoritmo=RSA-3072\ngenerado=%s\nrun=%s\n' \
             "$PASS" "$KEYS" "$HUELLA_CERT" "$FECHA" "$RUN_ID" > paquete/credenciales.txt
-          cat > paquete/LEEME.txt << 'EOF'
-          LLAVE DEBUG PERSISTENTE — CAPRI Test Interno (CAPRI 2.0)
+          cat > paquete/LEEME.txt << EOF
+          LLAVE DEBUG PERSISTENTE — CAPRI Test Interno (CAPRI 2.0) — etapa 9.9F-B
 
-          Contenido: capri-internal-debug.jks (la llave), credenciales.txt
-          (alias, contrasenas y huella) y certificado-publico.pem (publico).
+          CONTENIDO DE ESTE PAQUETE (4 archivos):
+          - capri-internal-debug.jks ..... el almacen de claves de firma (SECRETO)
+          - credenciales.txt ............ alias, contrasenas y huella (SECRETO)
+          - certificado-publico.pem ..... certificado publico (no es secreto)
+          - LEEME.txt ................... este archivo
 
-          CUSTODIA: guarda este paquete cifrado en DOS servicios personales
-          distintos. Las contrasenas estan en credenciales.txt dentro del
-          paquete; nunca las escribas en Git, chats ni archivos sueltos.
+          IDENTIDAD PUBLICA DEL CERTIFICADO (para su registro de custodia):
+          - alias: capri-internal-debug
+          - algoritmo: RSA-3072, almacen JKS
+          - huella SHA-256: $HUELLA_CERT
+          - generado (UTC): $FECHA (run $RUN_ID del workflow 9.9F-B)
+          - validez: $VALIDEZ
+          - titular: CN=CAPRI Test Interno, OU=CAPRI Debug Persistente, O=CAPRI, C=CO
 
-          USO FUTURO (solo con autorizacion): los valores de credenciales.txt
-          corresponden a las propiedades capriDebugKeystore, capriDebugStorePassword,
-          capriDebugKeyAlias, capriDebugKeyPassword y capriDebugCertSha256 del
-          mecanismo 9.9D-REF.
+          CUSTODIA (segun el diseno aceptado en 9.9E):
+          1. Conserve ESTE PAQUETE CIFRADO en DOS servicios personales distintos
+             (por ejemplo, su nube y un almacenamiento secundario).
+          2. Su clave privada PGP de OpenKeychain: respaldela cifrada y anote la
+             passphrase FUERA de la nube (papel o gestor de contrasenas).
+          3. Nunca suba capri-internal-debug.jks sin cifrar a ningun sitio, ni
+             escriba las contrasenas en Git, chats, correos ni archivos sueltos.
 
-          TRANSICION: la primera APK firmada con esta llave NO se instalara
-          sobre la version actual sin desinstalarla antes (unica vez, sin
-          perdida de datos: la app no almacena datos persistentes).
+          USO FUTURO (SOLO con autorizacion expresa, NO todavia): los valores de
+          credenciales.txt corresponden exactamente a las cinco propiedades del
+          mecanismo 9.9D-REF, inyectables via ORG_GRADLE_PROJECT_*:
+            capriDebugKeystore ....... ruta absoluta a capri-internal-debug.jks
+            capriDebugStorePassword .. valor storePassword de credenciales.txt
+            capriDebugKeyAlias ....... capri-internal-debug
+            capriDebugKeyPassword .... valor keyPassword de credenciales.txt
+            capriDebugCertSha256 ..... huella SHA-256 indicada arriba (formato
+                                      sin dos puntos, en minusculas)
+
+          TRANSICION DE INSTALACION (unica vez, cuando se autorice): la primera
+          APK firmada con esta llave NO se instalara sobre la version actual
+          sin desinstalarla antes (Android: INSTALL_FAILED_UPDATE_INCOMPATIBLE).
+          Sin perdida de datos: la app actual no almacena datos persistentes.
+
+          RECUPERACION: si extravia la clave privada PGP o su passphrase, este
+          paquete sera IRECUPERABLE. Por eso la passphrase es el secreto maestro.
           EOF
-          tar czf paquete.tar.gz paquete/
-          gpg --batch --yes --trust-model always --recipient "$HUELLA_USUARIO" \
-            --encrypt --output capri-internal-debug-paquete.tar.gpg paquete.tar.gz
-          rm -f publica.asc paquete.tar.gz
-          mkdir -p /tmp/9fa-entrega && cp capri-internal-debug-paquete.tar.gpg /tmp/9fa-entrega/
+          if command -v zip >/dev/null 2>&1; then
+            (cd paquete && zip -X -q -r ../capri-internal-debug-paquete.zip .)
+          else
+            (cd paquete && python3 -m zipfile -c ../capri-internal-debug-paquete.zip .)
+          fi
+          echo "OK: paquete ZIP construido ($(stat -c%s capri-internal-debug-paquete.zip) bytes), entradas en la raiz del ZIP"
 
-          echo "paso 6: limpieza del material en claro"
-          shred -u capri-internal-debug.jks paquete/credenciales.txt reto.jar 2>/dev/null || true
+          echo "paso 6: VERIFICACION DE RECUPERABILIDAD E INTEGRIDAD del paquete (ida y vuelta controlada con par PGP efimero)"
+          PASA_EFIMERA=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 24)
+          echo "::add-mask::$PASA_EFIMERA"
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASA_EFIMERA" \
+            --quick-gen-key "CAPRI Integridad Efimera <integridad@example.invalid>" rsa2048 encr 1d
+          HUELTA_EFIMERA=$(gpg --list-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')
+          echo "par PGP de verificacion efimero creado (huella $HUELTA_EFIMERA, se destruye en este mismo run)"
+          gpg --batch --yes --trust-model always --recipient "$HUELTA_EFIMERA" \
+            --encrypt --output paquete-verificacion.gpg capri-internal-debug-paquete.zip
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASA_EFIMERA" --decrypt \
+            --output paquete-recuperado.zip paquete-verificacion.gpg 2>error-verificacion.log \
+            || { echo "::error::la recuperacion de verificacion fallo"; cat error-verificacion.log; exit 1; }
+          SHA_PAQUETE=$(sha256sum capri-internal-debug-paquete.zip | awk '{print $1}')
+          SHA_RECUPERADO=$(sha256sum paquete-recuperado.zip | awk '{print $1}')
+          [ "$SHA_PAQUETE" = "$SHA_RECUPERADO" ] \
+            || { echo "::error::la integridad del paquete recuperado NO coincide con el original"; exit 1; }
+          echo "OK: el paquete cifrado puede recuperarse con integridad identica ($SHA_PAQUETE)"
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASA_EFIMERA" --delete-secret-keys "$HUELTA_EFIMERA" >/dev/null 2>&1 || true
+          gpg --batch --yes --delete-keys "$HUELTA_EFIMERA" >/dev/null 2>&1 || true
+          shred -u paquete-verificacion.gpg paquete-recuperado.zip 2>/dev/null || true
+          echo "OK: material de verificacion destruido (clave efimera y ficheros de prueba eliminados)"
+
+          echo "paso 7: cifrar el paquete completo con la clave publica PGP del usuario (Custodia CAPRI)"
+          gpg --batch --yes --trust-model always --recipient "$HUELLA_USUARIO" \
+            --encrypt --output capri-internal-debug-paquete.zip.gpg capri-internal-debug-paquete.zip
+          [ -s capri-internal-debug-paquete.zip.gpg ] || { echo "::error::el cifrado fallo"; exit 1; }
+          SHA_CIFRADO=$(sha256sum capri-internal-debug-paquete.zip.gpg | awk '{print $1}')
+          echo "OK: paquete cifrado con PGP ($(stat -c%s capri-internal-debug-paquete.zip.gpg) bytes)"
+          echo "SHA-256 del paquete EN CLARO (comprobante de integridad tras el descifrado): $SHA_PAQUETE"
+          echo "SHA-256 del paquete CIFRADO (entregable): $SHA_CIFRADO"
+
+          echo "paso 8: verificacion del destinatario del cifrado (estructura OpenPGP)"
+          KEYID_DEST=$(gpg --list-packets capri-internal-debug-paquete.zip.gpg 2>/dev/null | grep -o 'keyid [0-9A-F]*' | head -1 | awk '{print toupper($2)}')
+          echo "keyid destinatario del cifrado: $KEYID_DEST"
+          [ "$KEYID_DEST" = "6592521AF70A012C" ] \
+            || { echo "::error::el destinatario del cifrado no es la subclave esperada del usuario"; exit 1; }
+          echo "OK: el cifrado esta dirigido exactamente a la subclave ECDH del usuario (keyid 6592521AF70A012C)"
+
+          echo "paso 9: copia del cifrado para publicacion y entrega"
+          rm -f publica.asc capri-internal-debug-paquete.zip
+          mkdir -p /tmp/9fa-entrega && cp capri-internal-debug-paquete.zip.gpg /tmp/9fa-entrega/
+
+          echo "===== INICIO PAQUETE CIFRADO EN BASE64 (inofensivo sin la clave privada del usuario; contenido unicamente cifrado) ====="
+          base64 -w 64 capri-internal-debug-paquete.zip.gpg
+          echo "===== FIN PAQUETE CIFRADO EN BASE64 ====="
+
+          echo "paso 10: limpieza del material en claro del runner"
+          shred -u capri-internal-debug.jks paquete/credenciales.txt reto.jar capri-internal-debug-paquete.zip 2>/dev/null || true
           cd / && rm -rf "$TRABAJO"
           echo "OK: material en claro eliminado del runner (se conserva SOLO el paquete cifrado para publicar)"
 
       - name: Publicar paquete CIFRADO destinado al usuario
         if: env.MODO_ACTIVO == 'generar-llave'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: capri-internal-debug-paquete-cifrado
-          path: /tmp/9fa-entrega/capri-internal-debug-paquete.tar.gpg
+          path: /tmp/9fa-entrega/capri-internal-debug-paquete.zip.gpg
           if-no-files-found: error
           retention-days: 3
 
       - name: Comprobacion final de limpieza
         if: always()
         run: |
-          for d in /tmp/tmp.* /tmp/9fa-entrega /tmp/9fa-trabajo; do rm -rf "$d" 2>/dev/null || true; done
-          rm -f /tmp/9fa-entrega/*.gpg 2>/dev/null || true
+          TRABAJO=$(cat /tmp/9fa-trabajo-ruta 2>/dev/null || true)
+          if [ -n "$TRABAJO" ]; then
+            shred -u "$TRABAJO"/capri-internal-debug.jks "$TRABAJO"/paquete/credenciales.txt 2>/dev/null || true
+            rm -rf "$TRABAJO" 2>/dev/null || true
+          fi
+          rm -f /tmp/9fa-trabajo-ruta 2>/dev/null || true
+          rm -rf /tmp/9fa-entrega 2>/dev/null || true
           echo "comprobacion de limpieza:"
-          echo "- material en claro en el runner: eliminado (shred en el paso + barrido final always())"
+          echo "- material en claro en el runner (keystore, contrasenas, paquete sin cifrar): eliminado"
           echo "- artefacto publicado: unicamente el paquete CIFRADO con la clave publica PGP del usuario"
-          echo "- logs: solo huellas publicas, alias, algoritmo y fecha; ninguna contrasena ni llave privada"
+          echo "- logs: solo huellas publicas, alias, algoritmo, fechas y hashes; ninguna contrasena ni material privado"
           echo "- git: no se ha anadido ningun fichero al repositorio desde este workflow"
